@@ -5,3 +5,4 @@ __pycache__/
 sundial_out/
 *.egg-info/
 .venv/
+.claude/worktrees/

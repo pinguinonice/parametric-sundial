@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#F1ECE2">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F1ECE2">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#15171A">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <title>The Sundial That Keeps Clock Time</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net"><link rel="preconnect" href="https://tile.openstreetmap.org"><link rel="preconnect" href="https://nominatim.openstreetmap.org">
@@ -20,6 +22,8 @@
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/utils/BufferGeometryUtils.js">
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js">
 <link rel="modulepreload" href="viewer-core.js"><link rel="modulepreload" href="i18n.js">
+<!-- the words first: this tiny module fills every text on the page as soon as i18n.js is here, without waiting for three.js -->
+<script type="module">import { pickLanguage, setLanguage, languageSelector } from './i18n.js'; setLanguage(pickLanguage(), false); languageSelector(document.getElementById('langBox'));</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2713%27 fill=%27none%27 stroke=%27%23B4842A%27 stroke-width=%273%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%274%27 fill=%27%23B4842A%27/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -41,7 +45,7 @@
   <div class="card place-card">
     <div class="place-top">
       <div class="place-name"><span id="placeName" data-i18n="placeUnknown"></span></div>
-      <div class="place-sub" id="placeCoords"></div>
+      <div class="place-sub" id="placeCoords" dir="ltr"></div>
       <div class="place-sub" id="placeZone"></div>
     </div>
     <div class="place-actions">
@@ -49,6 +53,7 @@
       <div class="search-wrap">
         <div class="row"><input id="search" type="search" autocomplete="off" data-i18n-ph="searchPh"><button class="secondary" id="searchBtn" type="button" data-i18n="search"></button></div>
         <ul id="searchResults" class="results" hidden></ul>
+        <p class="credit" data-i18n="osmCredit"></p>
       </div>
       <button class="link" id="mapToggle" type="button" data-i18n="adjustMap"></button>
       <div id="mapBox" hidden><div id="map"></div></div>
@@ -62,6 +67,7 @@
     <p class="quiet-line"><span id="sizeLine"></span> · <button class="link" id="openSettings" type="button" data-i18n="change"></button></p>
     <p class="status" id="status" role="status" aria-live="polite"></p>
     <button id="generate" class="primary" type="button" data-i18n="generate"></button>
+    <p class="credit" data-i18n="genNotice"></p>
   </div>
   </div>
   <p class="why-link"><a href="#why" data-i18n="whyLink"></a></p>
@@ -79,16 +85,16 @@
       <div class="bar"><div class="bar-fill" id="barFill"></div></div>
       <p class="stage-note" id="stageNote" role="status" aria-live="polite"></p>
       <div id="failBox" class="fail" hidden>
-        <p id="failText"></p>
+        <p id="failText" role="alert"></p>
         <div class="row wrap"><button class="secondary" id="retryBtn" type="button" data-i18n="retry"></button><button class="secondary" id="smallerBtn" type="button" data-i18n="trySmaller"></button></div>
       </div>
     </div>
     <div class="card">
       <dl class="facts" id="makingFacts"></dl>
     </div>
-    <div class="figure"><canvas id="analemma" width="640" height="560"></canvas><div class="cap" id="analemmaCap"></div></div>
-    <div class="figure"><canvas id="profileFig" width="640" height="420"></canvas><div class="cap" id="profileCap"></div></div>
-    <div class="card sunpath"><canvas id="sunPath" width="640" height="260"></canvas><div class="cap" id="sunPathCap"></div></div>
+    <div class="figure"><canvas id="analemma" role="img" aria-labelledby="analemmaCap" width="640" height="560"></canvas><div class="cap" id="analemmaCap"></div></div>
+    <div class="figure"><canvas id="profileFig" role="img" aria-labelledby="profileCap" width="640" height="420"></canvas><div class="cap" id="profileCap"></div></div>
+    <div class="card sunpath"><canvas id="sunPath" role="img" aria-labelledby="sunPathCap" width="640" height="260"></canvas><div class="cap" id="sunPathCap"></div></div>
     <div class="card why-card" id="whyCard"><div class="eyebrow" data-i18n="whileYouWait"></div><h3 id="whyCardH"></h3><p id="whyCardP"></p><a href="#why" data-i18n="readMore"></a></div>
   </div>
 </section>
@@ -100,17 +106,18 @@
     <h2 id="todayPlace"></h2>
   </div>
   <div class="stage loading" id="stage">
-    <canvas id="c" aria-label="3D view of the sundial"></canvas>
+    <canvas id="c" role="img" data-i18n-aria="aria3d"></canvas>
     <div class="stage-wait" aria-hidden="true"><span></span></div>
     <div class="stage-tools"><label class="chip toggle"><input id="explode" type="checkbox"> <span data-i18n="apart"></span></label></div>
   </div>
-  <div class="caption" id="readout" aria-live="polite"><span class="big">☉</span><span data-i18n="readoutEmpty"></span></div>
+  <div class="caption" id="readout"><span class="big">☉</span><span data-i18n="readoutEmpty"></span></div>
+  <p class="vh" id="readoutLive" role="status" aria-live="polite"></p>
   <div class="chip-row" id="chips">
-    <button class="chip" type="button" data-when="now" data-i18n="chipNow"></button>
-    <button class="chip" type="button" data-when="tomorrow" data-i18n="chipTomorrow"></button>
-    <button class="chip" type="button" data-when="noon" data-i18n="chipNoon"></button>
-    <button class="chip" type="button" data-date="06-21" data-min="720" data-i18n="chipJune"></button>
-    <button class="chip" type="button" data-date="12-21" data-min="720" data-i18n="chipDec"></button>
+    <button class="chip" type="button" aria-pressed="false" data-when="now" data-i18n="chipNow"></button>
+    <button class="chip" type="button" aria-pressed="false" data-when="tomorrow" data-i18n="chipTomorrow"></button>
+    <button class="chip" type="button" aria-pressed="false" data-when="noon" data-i18n="chipNoon"></button>
+    <button class="chip" type="button" aria-pressed="false" data-date="06-21" data-min="720" data-i18n="chipJune"></button>
+    <button class="chip" type="button" aria-pressed="false" data-date="12-21" data-min="720" data-i18n="chipDec"></button>
   </div>
   <div class="controls">
     <div><label for="simDate" data-i18n="date"></label><input type="date" id="simDate" value="2026-05-20"></div>
@@ -120,7 +127,7 @@
   </div>
   <p class="acc-line" id="accLine"></p>
   <ul id="warnings" class="warn"></ul>
-  <p class="quiet-line"><button class="link" id="openDetails" type="button" data-i18n="details"></button> · <button class="link" id="openSettings2" type="button" data-i18n="adjust"></button><span id="againWrap" hidden> · <button class="link" id="againBtn" type="button"></button></span></p>
+  <p class="quiet-line"><button class="link" id="openDetails" type="button" data-i18n="details"></button><span class="generator-only"> · <button class="link" id="openSettings2" type="button" data-i18n="adjust"></button></span><span id="againWrap" hidden> · <button class="link" id="againBtn" type="button"></button></span></p>
 </section>
 
 <!-- ============================================================ 4 · home -->
@@ -130,7 +137,8 @@
     <button id="donate" class="button donate" type="button"><span class="big-label" data-i18n="donate"></span><span class="small-label" data-i18n="donateSub"></span></button>
   </div>
   <p class="note center" id="dlNote"></p>
-  <p class="note center thanks" id="thanks" hidden data-i18n="thanks"></p>
+  <p class="note center" data-i18n="donateOptional"></p>
+  <p class="note center thanks" id="thanks" role="status" hidden data-i18n="thanks"></p>
 
   <details class="disclosure" id="partsBox">
     <summary data-i18n="previewParts"></summary>
@@ -149,7 +157,7 @@
       <div class="step"><h3 data-i18n="s4h"></h3><p data-i18n="s4p"></p></div>
     </div>
   </details>
-  <p class="quiet-line"><button class="link" id="shareBtn" type="button" data-i18n="share"></button> <span id="shareDone" class="note"></span></p>
+  <p class="quiet-line"><button class="link" id="shareBtn" type="button" data-i18n="share"></button> <span id="shareDone" class="note" role="status"></span></p>
 </section>
 
 <!-- ============================================================ why -->
@@ -162,12 +170,12 @@
       <p data-i18n="ch1p1"></p>
       <p data-i18n="ch1p2"></p>
     </div>
-    <div class="figure"><canvas id="analemma2" width="640" height="560"></canvas><div class="cap" id="analemmaCap2"></div></div>
+    <div class="figure"><canvas id="analemma2" role="img" aria-labelledby="analemmaCap2" width="640" height="560"></canvas><div class="cap" id="analemmaCap2"></div></div>
   </div>
 </section>
 <section class="chapter" id="roller">
   <div class="two rev">
-    <div class="figure"><canvas id="profileFig2" width="640" height="560"></canvas><div class="cap" id="profileCap2"></div></div>
+    <div class="figure"><canvas id="profileFig2" role="img" aria-labelledby="profileCap2" width="640" height="560"></canvas><div class="cap" id="profileCap2"></div></div>
     <div class="prose">
       <div class="num" data-i18n="ch2n"></div>
       <h2 data-i18n="ch2h"></h2>
@@ -199,9 +207,9 @@
 </div>
 
 <!-- ============================================================ sheets -->
-<dialog id="settings" class="sheet side">
+<dialog id="settings" class="sheet side" aria-labelledby="settingsH">
   <form method="dialog" class="sheet-body">
-    <div class="sheet-head"><h3 data-i18n="settingsH"></h3><button class="link" type="button" id="resetBtn" data-i18n="reset"></button><button class="close" type="submit" aria-label="close">×</button></div>
+    <div class="sheet-head"><h3 id="settingsH" data-i18n="settingsH"></h3><button class="link" type="button" id="resetBtn" data-i18n="reset"></button><button class="close" type="button" id="settingsClose" data-i18n-aria="ariaClose">×</button></div>
     <div class="field"><label for="dia" id="diaLabel"></label><input id="dia" type="range" min="80" max="300" step="5" value="150"><p class="note" id="diaNote"></p></div>
     <div class="grid2">
       <div class="field"><label for="year" data-i18n="year"></label><input id="year" type="number" min="1900" max="2200" value="2026"></div>
@@ -225,37 +233,37 @@
   </form>
 </dialog>
 
-<dialog id="details" class="sheet side">
+<dialog id="details" class="sheet side" aria-labelledby="detailsH">
   <div class="sheet-body">
-    <div class="sheet-head"><h3 data-i18n="detailsH"></h3><form method="dialog"><button class="close" type="submit" aria-label="close">×</button></form></div>
+    <div class="sheet-head"><h3 id="detailsH" data-i18n="detailsH"></h3><form method="dialog"><button class="close" type="submit" data-i18n-aria="ariaClose">×</button></form></div>
     <dl class="facts" id="infoList"></dl>
-    <div class="figure"><canvas id="analemma3" width="640" height="560"></canvas><div class="cap" id="analemmaCap3"></div></div>
-    <div class="figure"><canvas id="profileFig3" width="640" height="420"></canvas><div class="cap" id="profileCap3"></div></div>
+    <div class="figure"><canvas id="analemma3" role="img" aria-labelledby="analemmaCap3" width="640" height="560"></canvas><div class="cap" id="analemmaCap3"></div></div>
+    <div class="figure"><canvas id="profileFig3" role="img" aria-labelledby="profileCap3" width="640" height="420"></canvas><div class="cap" id="profileCap3"></div></div>
   </div>
 </dialog>
 
-<dialog id="coffee" class="sheet">
+<dialog id="coffee" class="sheet" aria-labelledby="coffeeH">
   <div class="sheet-body">
-    <div class="sheet-head"><h3 data-i18n="coffeeH"></h3><form method="dialog"><button class="close" type="submit" aria-label="close">×</button></form></div>
+    <div class="sheet-head"><h3 id="coffeeH" data-i18n="coffeeH"></h3><form method="dialog"><button class="close" type="submit" data-i18n-aria="ariaClose">×</button></form></div>
     <p data-i18n="coffeeP1"></p>
     <p data-i18n="coffeeP2"></p>
     <div class="row wrap"><a class="button main-like" href="https://paypal.me/pinguinonice/1EUR" target="_blank" rel="noopener" data-i18n="coffeeGo"></a><form method="dialog"><button class="secondary" type="submit" data-i18n="coffeeNo"></button></form></div>
   </div>
 </dialog>
 
-<dialog id="history" class="sheet">
+<dialog id="history" class="sheet" aria-labelledby="historyH">
   <div class="sheet-body">
-    <div class="sheet-head"><h3 data-i18n="historyH"></h3><form method="dialog"><button class="close" type="submit" aria-label="close">×</button></form></div>
+    <div class="sheet-head"><h3 id="historyH" data-i18n="historyH"></h3><form method="dialog"><button class="close" type="submit" data-i18n-aria="ariaClose">×</button></form></div>
     <p class="note" id="historyCount"></p>
     <div id="historyMap"></div>
     <ul class="history-list" id="historyList"></ul>
   </div>
 </dialog>
 
-<dialog id="partView" class="sheet">
+<dialog id="partView" class="sheet" aria-labelledby="partViewH">
   <div class="sheet-body">
-    <div class="sheet-head"><h3 id="partViewH"></h3><form method="dialog"><button class="close" type="submit" aria-label="close">×</button></form></div>
-    <canvas id="partCanvas" class="part-canvas"></canvas>
+    <div class="sheet-head"><h3 id="partViewH"></h3><form method="dialog"><button class="close" type="submit" data-i18n-aria="ariaClose">×</button></form></div>
+    <canvas id="partCanvas" class="part-canvas" role="img" aria-labelledby="partViewH"></canvas>
     <p class="note" id="partViewNote"></p>
     <a id="partViewDl" class="button" download data-i18n="dlThis"></a>
   </div>

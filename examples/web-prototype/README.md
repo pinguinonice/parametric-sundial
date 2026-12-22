@@ -1,4 +1,7 @@
-# Sundial web app
+# Sundial web app (retired prototype)
+
+> Kept for reference only. The live site is `app/sundialweb` + `web/` at the repo root;
+> see the top-level README.md. Nothing below is served or maintained.
 
 A small website that builds a **Bernhardt-cylinder sundial** for your current
 location and previews it in 3D with the live sun. It reuses the model in

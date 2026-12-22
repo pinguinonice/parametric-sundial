@@ -138,7 +138,8 @@ def _auto_hours(p: DesignParams):
     H0 = np.rad2deg(np.arccos(np.clip(cosH0, -1.0, 1.0)))
     H0 = np.where(up_all, 180.0, H0)
     lon_zone = 15.0 * p.utc_offset_h
-    t_noon = 12.0 - eot / 60.0 - (p.lon - lon_zone) / 15.0
+    # wrapped into the day: zones like UTC+13/+14 sit a whole day east of their meridian
+    t_noon = np.mod(12.0 - eot / 60.0 - (p.lon - lon_zone) / 15.0, 24.0)
     rise = t_noon - H0 / 15.0
     sett = t_noon + H0 / 15.0
     ok = ~never

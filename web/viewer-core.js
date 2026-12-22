@@ -74,20 +74,22 @@ export function nextLightMoment(params, design, from) {
 // Hour range the generator will engrave (same rule as design._auto_hours).
 export function autoHours(params) {
   const year = params.year || 2026, phi = params.lat * DEG;
-  let earliest = 24, latest = 0, any = false;
+  let earliest = 24, latest = 0, any = false, midnightSun = false;
   for (let day = 0; day < 366; day++) {
     const unix = Date.UTC(year, 0, 1) / 1000 + day * 86400 + 12 * 3600;
     const { decl, eotMin } = sunGeometry(unix);
     const cosH0 = -Math.tan(phi) * Math.tan(decl);
     if (cosH0 > 1) continue;
+    if (cosH0 < -1) midnightSun = true;   // the sun does not set on this day
     const H0 = cosH0 < -1 ? 180 : Math.acos(cosH0) / DEG;
-    const tNoon = 12 - eotMin / 60 - (params.lon - 15 * params.utc_offset_h) / 15;
+    const tNoon = ((12 - eotMin / 60 - (params.lon - 15 * params.utc_offset_h) / 15) % 24 + 24) % 24;   // wrapped into the day (UTC+13/+14 zones)
     earliest = Math.min(earliest, tNoon - H0 / 15); latest = Math.max(latest, tNoon + H0 / 15); any = true;
   }
-  if (!any) return { first: 6, last: 18, earliest: 6, latest: 18 };
+  if (!any) return { first: 6, last: 18, earliest: 6, latest: 18, midnightSun: false };
+  if (midnightSun) { earliest = 0; latest = 24; }   // sunrise and sunset wrapped past midnight mean nothing
   // same clamps as design._auto_hours: never before 3 or after 21, then the engraving limits
   const first = Math.max(1, Math.min(Math.max(Math.floor(earliest), 3), 11)), last = Math.max(13, Math.min(Math.min(Math.ceil(latest), 21), 23));
-  return { first, last, earliest, latest };
+  return { first, last, earliest, latest, midnightSun };
 }
 export const M4 = (rows) => new THREE.Matrix4().set(...rows.flat());
 export const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -163,9 +165,36 @@ export function createStage(canvas) {
   function setInfo(i) {
     info = i;
     const c = i.assembly.dial_centre_enu, R = i.design.outer_radius;
-    controls.target.set(c[0], c[1], c[2] - 6);
     const pole = (i.params && i.params.lat < 0) ? -1 : 1;   // the dial is read from the pole side, where its face tilts towards you
-    camera.position.set(c[0] + 2.1 * R, c[1] + pole * 3.0 * R, c[2] + 1.6 * R);
+    const dir = new THREE.Vector3(2.1, pole * 3.0, 1.6).normalize();
+    // frame the whole assembly, not just the dial: the union box of the parts
+    // has to fit the canvas at whatever aspect it has (4:5 on a phone, 16:9 on
+    // a desktop), otherwise the stand's plate is sawn off by the bottom edge
+    const pts = [];   // a thinned sample of every part's vertices, in world space (a bounding box leaves too much slack around the oval plate)
+    for (const mesh of Object.values(parts)) {
+      mesh.updateMatrixWorld(true);
+      const pos = mesh.geometry.getAttribute('position'), step = Math.max(1, Math.floor(pos.count / 2000));
+      for (let k = 0; k < pos.count; k += step) pts.push(new THREE.Vector3().fromBufferAttribute(pos, k).applyMatrix4(mesh.matrixWorld));
+    }
+    const box = pts.length ? new THREE.Box3().setFromPoints(pts) : new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(c[0], c[1], c[2]), new THREE.Vector3(2.4 * R, 2.4 * R, 2.4 * R));
+    if (!pts.length) for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) pts.push(new THREE.Vector3(x, y, z));
+    const tgt = box.getCenter(new THREE.Vector3());
+    // the shadow map covers just the assembly (plus room for the long winter shadows), so its 2048 px go where the eye looks
+    const ext = Math.max(1.6 * R, box.getSize(new THREE.Vector3()).length() * 0.55) + 25;
+    Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext }); sun.shadow.camera.updateProjectionMatrix();
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (w && h) { camera.aspect = w / h; camera.updateProjectionMatrix(); }
+    let dist = 4.0 * R;
+    for (let k = 0; k < 5; k++) {   // the projected extent is close to proportional to 1/distance: a few passes settle it
+      camera.position.copy(tgt).addScaledVector(dir, dist); camera.lookAt(tgt); camera.updateMatrixWorld(true);
+      let m = 0;
+      for (const q of pts) { const v = q.clone().project(camera); m = Math.max(m, Math.abs(v.x), Math.abs(v.y)); }
+      if (!(m > 0)) break;
+      dist = Math.min(controls.maxDistance, Math.max(controls.minDistance, dist * m / 0.94));
+    }
+    controls.target.copy(tgt);
+    camera.position.copy(tgt).addScaledVector(dir, dist);
+    camera.lookAt(tgt);
     dot.visible = true;
   }
   function rollerForDate(mo, d) {
@@ -227,6 +256,7 @@ function setupCanvas(canvas) {
   const w = canvas.clientWidth || 640, h = Math.round(w * (canvas.height / canvas.width || 0.875));
   canvas.width = w * dpr; canvas.height = h * dpr;
   const ctx = canvas.getContext('2d'); ctx.scale(dpr, dpr);
+  ctx.direction = 'ltr';   // axes and numbers read left to right in every language; a 2D context otherwise inherits dir=rtl from <html> and bidi moves a leading sign ('15-')
   return { ctx, w, h };
 }
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

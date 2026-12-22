@@ -27,21 +27,50 @@ Command line, no server:
 cd app && python -m sundialweb.cli --lat 48.7758 --lon 9.1829 --utc 1 --label "CET  UTC+1" -o out/
 ```
 
-## Host it for free
+## Host it
 
-The app is a single container (Dockerfile in the repo, honours `PORT`) and needs about 300 MB
-of RAM and a few seconds of CPU per generation, so the free tiers are enough:
+The app is a single container (Dockerfile in the repo, honours `PORT`). A dial build peaks at
+about 0.9 GB of RAM (measured; the process settles around 0.6 GB between builds) and takes about
+a minute of CPU per new dial (repeats come from the cache), so the instance needs 2 GB of memory:
+a 512 MB free tier is OOM-killed in the middle of the first build. The image carries the
+Stuttgart opening dial, built once at image build time, so a container that has just woken
+shows a dial at once instead of computing one first.
 
-* **Hugging Face Spaces** (simplest, no card): create a Space with the *Docker* SDK, push this
-  repo to it, and add `app_port: 8000` to the Space's README front matter. Spaces sleep after
-  48 h without visitors and wake on the next request.
-* **Render**: fork the repo, then *New > Blueprint* and pick `render.yaml`. The free web service
-  sleeps after 15 min idle and takes about a minute to wake.
-* **Google Cloud Run**: `gcloud run deploy --source .` from the repo root; scales to zero and the
-  monthly free tier covers hobby traffic.
+* **Hugging Face Spaces** (free, no card; the basic CPU tier has 16 GB of RAM): create a Space
+  with the *Docker* SDK and push this repo to it. The Space's `README.md` must start with this
+  front matter, so prepend it to this file before pushing (GitHub renders it as a small table):
 
-Generated results are cached in `SUNDIAL_CACHE` (default: the system temp dir); on these hosts
-the cache is wiped on restart, which is fine.
+  ```yaml
+  ---
+  title: Parametric sundial
+  sdk: docker
+  app_port: 8000
+  ---
+  ```
+
+  Spaces sleep after 48 h without visitors and wake on the next request.
+* **Render**: fork the repo, then *New > Blueprint* and pick `render.yaml`. It asks for the 2 GB
+  *standard* instance (the free and starter instances have 512 MB) and a 1 GB disk at
+  `/var/data` that keeps the cache and the dial map across restarts and deploys.
+* **Google Cloud Run**: from the repo root
+
+  ```bash
+  gcloud run deploy parametric-sundial --source . --memory 2Gi --cpu 2 --max-instances 1 \
+    --timeout 900 --set-env-vars SUNDIAL_CACHE_MAX_MB=300
+  ```
+
+  `--max-instances 1` is required: the job table lives in the process, so a second instance
+  would answer "no such job" for a dial the first one is building. Cloud Run's filesystem is in
+  memory, hence the small cache cap, and `--timeout 900` keeps a queued dial's event stream
+  alive. The monthly free tier covers hobby traffic.
+
+Generated results are cached in `SUNDIAL_CACHE` (default `$TMPDIR/sundial-web`) and pruned by
+size to `SUNDIAL_CACHE_MAX_MB` (default 1500, about 40 MB per dial; the opening dial is kept).
+The creation log behind the *Dial map* (`creations.jsonl`) lives in the same folder, so on a
+host that wipes its disk at every sleep or deploy (Render without a disk, Cloud Run, Spaces) the
+map only covers the dials made since the last restart; give `SUNDIAL_CACHE` a persistent disk
+to keep it. The server must run as one process (`uvicorn --workers 1`, as the Dockerfile does):
+jobs and the build queue are in memory, and it logs an error when `WEB_CONCURRENCY` says otherwise.
 
 ## What the site does
 
@@ -54,7 +83,8 @@ The page is a four-beat flow, mobile first:
 2. **Making it.** The facts of the dial appear at once (longest day, hours, roller waist, tilt),
    the analemma draws itself, and six named stages tick off as the server builds (design, dial,
    roller I, roller II, base, packing) with an estimate from the last builds. A repeat request
-   comes from the cache. A closed tab can be reopened within ten minutes and picks the job up.
+   comes from the cache. A reload during the build picks the job up again (the job id is kept
+   for the tab).
 3. **Your dial today.** The viewer opens at the place's current standard time with the right
    roller fitted, or, when the sun is down or outside the engraved hours, at tomorrow's first
    light on the dial. The page's own shadows follow the sun of the moment shown.
@@ -80,10 +110,19 @@ languages, right-to-left included; the stories behind the design are in `docs/we
 | `GET /api/history` | where dials have been made, for the map |
 | `GET /api/notes?lang` | print notes and setup steps from the site's strings (also used in the zip README) |
 
-One worker thread builds dials in order. `SUNDIAL_MAX_QUEUE` (default 12) caps the queue,
-`SUNDIAL_MAX_PER_CLIENT` (default 2) the pending dials per address. A fresh server builds a
-Stuttgart dial at startup so the opening is never empty (`SUNDIAL_NO_WARMUP=1` disables it).
-Every creation is logged to `creations.jsonl` in the cache dir with hashed session and client.
+One worker thread builds dials in order, each build in its own thread with a deadline
+(`SUNDIAL_BUILD_TIMEOUT`, default 600 s) so a hung build never stalls the queue.
+`SUNDIAL_MAX_QUEUE` (default 12) caps the queue, `SUNDIAL_MAX_PER_CLIENT` (default 2) the
+pending dials per visitor (the page's session header, or the address when there is none) and
+`SUNDIAL_MAX_PER_ADDRESS` (default 6) the pending dials per address, which a household shares.
+`X-Forwarded-For` is honoured only behind a proxy: `SUNDIAL_TRUST_PROXY=1` (set in `render.yaml`),
+or by default when the peer is a private/loopback address. The cheap endpoints (`/api/design`,
+`/api/sun`, cached `/api/generate`) have a small per-visitor rate limit (`SUNDIAL_DESIGN_RATE`,
+`SUNDIAL_GENERATE_RATE`, per minute). A fresh server copies the Stuttgart dial built into the
+image (`SUNDIAL_SEED`, default `/srv/seed`) into the cache, or builds one at startup when there
+is no seed, so the opening is never empty (`SUNDIAL_NO_WARMUP=1` disables the build). Every creation is logged to
+`creations.jsonl` in the cache dir with hashed session and client and the place at town level;
+`/api/latest` and `/api/history` show other visitors' dials with rounded coordinates only.
 
 ## How the geometry is computed (`app/sundialweb`)
 
@@ -118,7 +157,13 @@ Every creation is logged to `creations.jsonl` in the cache dir with hashed sessi
 * `api.py`: FastAPI, serves the frontend in `web/` and `/api/generate`, `/api/timezone`, `/api/sun`.
 
 Tests (`app/tests`) cast real rays against the generated roller and dial meshes to verify that the
-shadow edge lands on the right minute and that the dial body does not shadow its own scale.
+shadow edge lands on the right minute and that the dial body does not shadow its own scale, and
+exercise the API (job stream, limits, file route, cache) with FastAPI's test client:
+
+```bash
+pip install -r app/requirements-dev.txt   # pytest, httpx and rtree (trimesh's ray casting needs it)
+cd app && SUNDIAL_NO_WARMUP=1 python -m pytest tests -q
+```
 
 ## Printing
 
@@ -136,4 +181,6 @@ the numerals have their tops towards the hub and the hours run from right to lef
 * Wikipedia: [Bernhardtsche Walze](https://de.wikipedia.org/wiki/Bernhardtsche_Walze)
 * G. Glaeser, W. Hofmann: *Über minutengenaue Sonnenuhren für die Mittlere Zeit*,
   Informationsblätter der Geometrie 2/2004.
-* The original Python/Grasshopper experiments are kept in `sundial/`, `examples/` and `grasshopper/`.
+* The original Python/Grasshopper experiments are kept in `sundial/`, `examples/` and `grasshopper/`;
+  the first web prototype (its own small backend and viewer, superseded by `app/` and `web/`) in
+  `examples/web-prototype/`.

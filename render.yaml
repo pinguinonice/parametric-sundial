@@ -1,14 +1,25 @@
 # Render blueprint: https://render.com/docs/blueprint-spec
-# Fork the repo, then "New > Blueprint" in Render and pick it. The free
-# plan sleeps after 15 min of inactivity; first request afterwards takes
-# about a minute to wake.
+# Fork the repo, then "New > Blueprint" in Render and pick it.  A dial build
+# peaks at about 0.9 GB of RAM, so the 512 MB free and starter instances are
+# OOM-killed in the middle of the first build: this asks for the 2 GB standard
+# instance and a small persistent disk, which keeps the cache and the dial map
+# across restarts and deploys.  (Hugging Face Spaces is the free host that
+# fits; see README.md.)
 services:
   - type: web
     name: parametric-sundial
     runtime: docker
-    plan: free
+    plan: standard
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/timezone?lat=48.78&lon=9.18
+    disk:
+      name: sundial-cache
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: SUNDIAL_CACHE
-        value: /tmp/sundial-web
+        value: /var/data/sundial-web
+      - key: SUNDIAL_CACHE_MAX_MB   # about 40 MB per dial; headroom on the 1 GB disk
+        value: "700"
+      - key: SUNDIAL_TRUST_PROXY   # Render's router sets X-Forwarded-For; per-visitor limits key on it
+        value: "1"

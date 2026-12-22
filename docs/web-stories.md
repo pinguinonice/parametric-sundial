@@ -126,24 +126,27 @@ parallel. `drawAnalemma` and `drawProfiles` exist in `viewer-core.js`.
 As a visitor, I want to see which part is being made right now and how far
 along it is so that I trust the page is working.
 
-* Progress line with five named stages in order: "Shaping the dial", "Cutting
-  the numerals", "Turning roller I", "Turning roller II", "Casting the base".
-  Each ticks when the backend reports it; a time-based estimate moves the bar
-  in between so it never stands still for more than a second.
+* Progress line with six named stages in order: "Tracing a year of sunlight"
+  (`stDesign`), "Shaping the dial" (`stDial`, the numerals are cut inside it),
+  "Turning roller I" (`stR1`), "Turning roller II" (`stR2`), "Casting the base"
+  (`stStand`), "Packing the files" (`stExport`). Each ticks when the backend
+  reports it; a time-based estimate moves the bar in between so it never
+  stands still for more than a second.
 * Estimates from the median of the last ten builds on this server per stage,
   so it is honest on a slow free tier and a fast machine.
 * Cached result: Making view is skipped after the facts have shown for one second.
-* Closing the tab and returning within ten minutes resumes the same job (job id
-  in sessionStorage).
+* A reload during the build picks the same job up again (job id in
+  sessionStorage, so it is tied to the tab; a new tab starts at beat 1).
 * Failure shows the reason in plain words, keeps the facts on screen, offers
   "Try again" and "Try with a smaller dial".
 
-Needs: generation becomes a job. `POST /api/generate` returns `{job, cached}`
-at once; `GET /api/jobs/{job}` streams server-sent events (stage, done,
-elapsed) and ends with the info payload. `build_all` gets a progress callback
-between `build_dial`, engraving, each roller and `build_stand`. One worker
-process with a queue is enough; queue position shown as a stage of its own
-("Waiting behind 2 dials").
+Needs: generation becomes a job. `POST /api/generate` returns `{cached: true,
+info}` at once for a cached dial, otherwise `{cached: false, job, estimates,
+stages}`; `GET /api/jobs/{id}` is the JSON status and `GET /api/jobs/{id}/events`
+streams server-sent events (stage, done, elapsed) and ends with the info
+payload. `build_all` gets a progress callback between design, `build_dial`,
+each roller, `build_stand` and the export. One worker thread with a queue is
+enough; queue position shown as a stage of its own ("Waiting behind 2 dials").
 
 ### S2.3 Something to look at (S)
 As a visitor, I want something to read or look at while the parts are built so
@@ -260,11 +263,14 @@ feeling pushed.
 * Download and donate side by side on desktop, stacked on phones. Download
   first and primary (brass fill); donate second and clearly secondary
   (outlined, same height and radius, not smaller, not greyed out).
-* Donate reads "€1 for the maker" with a PayPal mark and one line: "Optional.
-  The files are yours either way." Links to paypal.me/pinguinonice/1EUR in a
-  new tab.
-* No interstitial, no countdown, no pre-ticked box, no reminder after the
-  download, no "are you sure". The download starts on the first tap every time.
+* The secondary button reads "Buy us a coffee · and help keep this site
+  online" (see B8). A tap opens a short sheet: why a coffee (a minute of
+  server work per dial, a monthly bill), "Nothing is locked behind it: the
+  files are yours either way", then "Buy a coffee, €1 via PayPal"
+  (paypal.me/pinguinonice/1EUR in a new tab) and "Maybe later".
+* The download itself has no interstitial, no countdown, no pre-ticked box,
+  no reminder after the download, no "are you sure". It starts on the first
+  tap every time; the coffee sheet only ever opens from its own button.
 * After a download tap the donate line gains a small "Thank you for printing
   one" and nothing else changes.
 
@@ -298,7 +304,9 @@ so that the dial fits my printer and my taste.
   80 to 300 mm with the bed hint live), year, hours automatic or first/last,
   minimum roller radius, zone label and summer label as text, manual UTC offset.
 * Any change shows "Regenerate" as the primary action and returns to Making;
-  the previous result stays downloadable until the new one arrives.
+  the previous result is replaced while the new one builds (the facts and
+  the analemma of the new dial show at once, the download row comes back
+  with the new ZIP).
 * Defaults restorable with one tap.
 
 ### S5.2 Full details (S)
@@ -350,7 +358,10 @@ Ideas from Philipp, to be worked in gradually with a commit per step:
 * **B7 · Dial map.** *Done:* a quiet "Dial map" link in the top bar opens
   a map of where dials have been made, one entry per session per minute,
   coordinates rounded to a tenth of a degree, no identities. Every
-  creation is logged internally to `creations.jsonl` in the cache dir.
+  creation is logged internally to `creations.jsonl` in the cache dir, so
+  on a host that wipes its disk at every sleep or deploy the map covers
+  the dials made since the last restart; a persistent `SUNDIAL_CACHE`
+  keeps the whole history (README, "Host it").
 * **B8 · Coffee, not donate.** *Done:* the button reads "Buy us a coffee ·
   and help keep this site online"; a tap opens a short note on the server
   cost before the PayPal link. Nothing is gated.

@@ -20,9 +20,11 @@ app = app.replace("import { STLLoader } from 'three/addons/loaders/STLLoader.js'
 body = html[html.index("<body>") + len("<body>"):html.index("<script type=\"module\" src=\"app.js\">")]
 importmap = re.search(r"<script type=\"importmap\">.*?</script>", html, re.S).group(0)
 fonts = re.search(r'<link rel="stylesheet" href="https://fonts\.googleapis\.com[^>]*>', html).group(0)
-demo_body = body.replace('data-i18n="eyebrow"', 'data-i18n="demoEyebrow"').replace('data-i18n="lede"', 'data-i18n="demoLede"')
-# the hosted preview has no files to offer: drop the download links entirely
-demo_body = re.sub(r'<div id="downloads".*?</div>\n', '', demo_body, flags=re.S)
+# the preview has no place card (html.static hides #where), so it needs its own head: the title and the demo lede, right above the dial
+TODAY = '<section class="beat" id="today" hidden>'
+DEMO_HEAD = TODAY + '\n  <div class="beat-head demo-only"><h1 data-i18n="title"></h1><p class="eyebrow" data-i18n="demoEyebrow"></p><p class="lede" data-i18n="demoLede"></p></div>'
+demo_body = body.replace(TODAY, DEMO_HEAD, 1)
+assert demo_body != body, "index.html no longer has the #today beat where the demo head goes"
 page = f"""<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>The Sundial That Keeps Clock Time</title>
