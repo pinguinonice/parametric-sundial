@@ -8,7 +8,7 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const STATIC = document.documentElement.classList.contains('static');   // hosted preview: no server
 const stage = createStage($('c'));
 window.__sundialStage = stage;   // scripted camera for the visual audit
-const DEFAULTS = { lat: 48.7758, lon: 9.1829, dia: 150, year: new Date().getFullYear(), minr: 4 };
+const DEFAULTS = { lat: 48.7758, lon: 9.1829, name: 'Stuttgart, Germany', dia: 150, year: new Date().getFullYear(), minr: 4 };
 const state = { hero: null, heroLoop: null, info: null, own: null, design: null, tz: null, locating: null, place: null, geoms: null, sweep: null, job: null, gen: 0, when: 'now', moment: null, whyTimer: null, partStage: null, partsDrawn: false, partsInfo: null, thanked: null, regen: false, placing: null };
 const STAGE_KEYS = { queued: 'stQueued', design: 'stDesign', dial: 'stDial', roller_1: 'stR1', roller_2: 'stR2', stand: 'stStand', export: 'stExport' };
 
@@ -116,7 +116,7 @@ async function setLocation(lat, lon, { name = '', pan = false, lookupName = true
   const place = { lat, lon, name, geo };
   state.place = place;
   if (marker) { marker.setLatLng([lat, lon]); if (pan) map.setView([lat, lon], Math.max(map.getZoom(), 7)); }
-  $('placeCoords').textContent = `\u2066${fmtDeg(lat, 'N', 'S')} · ${fmtDeg(lon, 'E', 'W')}\u2069`;
+  $('placeCoords').textContent = `${fmtDeg(lat, 'N', 'S')} · ${fmtDeg(lon, 'E', 'W')}`;   // each half is its own isolated LTR run
   $('placeName').textContent = name || t('placeLooking');
   hints();
   // the zone is applied the moment it arrives (the name lookup can take seconds), and generate() waits for it
@@ -125,7 +125,9 @@ async function setLocation(lat, lon, { name = '', pan = false, lookupName = true
   const nameReq = !name && lookupName ? reverseName(lat, lon) : Promise.resolve(name);
   const [, found] = await Promise.all([tzReq, nameReq]);
   if (state.place !== place) return;   // superseded
-  place.name = found || name;   // stays empty when no name could be found: shown as coordinates, sent as '' so the server names the files itself
+  // stays empty when no name could be found: shown as coordinates, sent as '' so the server names the files itself;
+  // the one exception is the opening place, which must never greet a visitor with bare numbers
+  place.name = found || name || (Math.abs(lat - DEFAULTS.lat) < 1e-6 && Math.abs(lon - DEFAULTS.lon) < 1e-6 ? DEFAULTS.name : '');
   $('placeName').textContent = placeLabel();
   store.set('sundial-place', place);
   hints(); redrawFigures();
