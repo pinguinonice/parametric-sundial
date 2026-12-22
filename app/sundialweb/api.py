@@ -33,7 +33,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent.parent / "web"
 CACHE_DIR = Path(os.environ.get("SUNDIAL_CACHE", os.path.join(tempfile.gettempdir(), "sundial-web")))
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
-CACHE_VERSION = "13"  # bump when the geometry changes so cached results are rebuilt
+CACHE_VERSION = "14"  # bump when the geometry changes so cached results are rebuilt
 
 app = FastAPI(title="Bernhardt sundial generator", version="1.0")
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -245,7 +245,7 @@ def _assembly(d, parts):
     hub_top = parts["dial_info"]["hub_top_z"]
     for name, mesh, inf in parts["rollers"]:
         r2d = np.eye(4)
-        r2d[2, 3] = hub_top - g.pin_len
+        r2d[2, 3] = hub_top                     # the roller's bell seats on the hub top
         rollers[name] = _matrix_rows(dial_to_world @ r2d)
     return {"dial_to_world": _matrix_rows(dial_to_world),
             "stand_to_world": _matrix_rows(stand_to_world),
@@ -413,9 +413,12 @@ def _readme(info):
   reading circle radius {d['scale_radius']:.1f} mm, hours {d['hour_first']} to {d['hour_last']}
 
 Parts
-  dial.stl      crescent dial with hub. Print scale side up, tree supports under the wings.
-  roller_1.stl  gnomon for 21 December to 21 June (one groove on the collar).
-  roller_2.stl  gnomon for 21 June to 21 December (two grooves).
+  dial.stl      crescent dial with hub and the threaded pin on top. Print scale side up on the
+                flat hub foot; the dished wings need tree supports underneath (the one part
+                that does).
+  roller_1.stl  gnomon for 21 December to 21 June (one groove on the bell). Prints bell down
+                on its flat ring, no supports.
+  roller_2.stl  gnomon for 21 June to 21 December (two grooves). Same.
   stand.stl     base plate in the shape of your noon analemma (the figure the sun traces
                 at twelve o'clock over a year, engraved with its months), with the stem
                 rising from one loop and bending into the polar axis ({d['tilt_deg']:.1f} degrees),
@@ -433,9 +436,9 @@ Setting it up
 Assembly
   Put the dial on the stand pin (the flat on the pin keys the orientation).
   Level the plate, point its long axis exactly towards {pole} (true, not magnetic).
-  Screw in the roller for the current half year until its bell seats on the hub: the
-  thread is a coarse rounded one ({thr['pitch']:.1f} mm pitch, {thr['clearance']:.1f} mm clearance)
-  that prints without calibration; the collar, not the thread, sets the height.
+  Screw the roller for the current half year onto the hub's pin until its bell seats on
+  the shoulder: the thread is a coarse rounded one ({thr['pitch']:.1f} mm pitch, {thr['clearance']:.1f} mm clearance)
+  that prints without calibration; the bell, not the thread, sets the height.
   Stand on the {pole} side, where the dial's face tilts towards you: the numerals have their
   tops towards the hub and the hours run from right to left. Read the time at the LEADING
   edge of the roller's shadow on the outer ring, where it crosses the tick ends.

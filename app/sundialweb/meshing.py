@@ -30,11 +30,13 @@ class BodyGeometry:
     w_tip: float = 9.0           # radial width of the wing tips
     tip_margin_deg: float = 5.0  # crescent extends beyond the last mark
     rho_core: float = 4.0        # inner radius of the plate under the hub
-    pin_r: float = 4.0           # roller / stand pin radius
-    pin_len: float = 9.0
-    socket_depth: float = 9.8
+    pin_r: float = 5.5           # hub pin (the roller screws onto it) and stand pin radius
+    pin_len: float = 8.0
+    pin_fillet: float = 1.5      # root fillet of the hub pin: no stress riser where it leaves the shoulder
+    socket_depth: float = 8.8
+    socket_wall: float = 2.5     # bell wall around the socket's crest
     clearance: float = 0.15
-    neck_h: float = 5.0
+    neck_h: float = 9.0          # with collar_h the height of the bell (= the dish depth under the roller)
     collar_h: float = 3.0
     hub_len: float = 22.0
     thread_pitch: float = 2.5    # roller screws into the hub: coarse rounded thread
@@ -829,7 +831,10 @@ def dish_depth(g: BodyGeometry, d: Design):
 # parts
 
 def build_roller(d: Design, g: BodyGeometry, rp: RollerProfile, grooves: int):
-    """Roller in its own print frame: axis = z, pin bottom at z = 0."""
+    """Roller in its own print frame: axis = z, the flat underside of the bell
+    at z = 0.  It prints bell down on that flat ring (no supports, a wide
+    footprint) and screws onto the hub's threaded pin with the female thread
+    cut up into the bell."""
     z_lo = float(rp.z.min())
     r_lo = float(rp.r[0])
     r_hi = float(rp.r[-1])
@@ -837,8 +842,7 @@ def build_roller(d: Design, g: BodyGeometry, rp: RollerProfile, grooves: int):
     cr = collar_radius(g, d)
     z_collar_top = z_lo - g.neck_h
     z_collar_bot = z_collar_top - g.collar_h
-    z_pin_bot = z_collar_bot - g.pin_len
-    prof = [(0.0, z_pin_bot), (g.pin_r, z_pin_bot), (g.pin_r, z_collar_bot)]
+    prof = [(0.0, z_collar_bot)]
     # the foot: a bell that widens down onto the hub, meeting the hub top
     # horizontally at the radius where the hub's own round begins, and
     # leaving it tangent to the computed profile (cubic Hermite); the
@@ -847,19 +851,25 @@ def build_roller(d: Design, g: BodyGeometry, rp: RollerProfile, grooves: int):
     dz0 = float(rp.z[1] - rp.z[0]); dr0 = float(rp.r[1] - rp.r[0])
     slope = dr0 / dz0 if abs(dz0) > 1e-9 else 0.0        # dr/dz of the profile at its start
     L = z_lo - z_collar_bot
-    P0 = np.array([r_b, z_collar_bot]); T0 = np.array([-1.6 * (r_b - r_lo), 0.0])
-    P1 = np.array([r_lo, z_lo]); T1 = np.array([slope * L, L])
-    n_b = max(int(L / 0.1), 20)
-    for t in np.linspace(0.0, 1.0, n_b, endpoint=False):
-        h00 = 2 * t ** 3 - 3 * t ** 2 + 1; h10 = t ** 3 - 2 * t ** 2 + t
-        h01 = -2 * t ** 3 + 3 * t ** 2; h11 = t ** 3 - t ** 2
-        r, z = h00 * P0 + h10 * T0 + h01 * P1 + h11 * T1
-        for k in range(grooves):
-            zc = z_collar_bot + 2.2 + k * 1.8
-            u = (z - zc) / 0.6
-            if abs(u) < 1.0:
-                r -= 0.4 * 0.5 * (1.0 + math.cos(math.pi * u))
-        prof.append((float(r), float(z)))
+    # two Hermite segments: a full foot that keeps a wall around the socket
+    # (horizontal at the seat, vertical where the socket ends), then the
+    # ogee that necks into the computed profile tangentially
+    r_w = g.pin_r + g.thread_clearance + g.thread_depth + g.socket_wall
+    z_s = min(g.socket_depth + 0.5, 0.8 * L)
+    segs = [(np.array([r_b, z_collar_bot]), np.array([-1.2 * (r_b - r_w), 0.0]), np.array([r_w, z_collar_bot + z_s]), np.array([0.0, 1.0 * z_s])),
+            (np.array([r_w, z_collar_bot + z_s]), np.array([0.0, L - z_s]), np.array([r_lo, z_lo]), np.array([slope * (L - z_s), L - z_s]))]
+    for P0, T0, P1, T1 in segs:
+        n_b = max(int(abs(P1[1] - P0[1]) / 0.1), 12)
+        for t in np.linspace(0.0, 1.0, n_b, endpoint=False):
+            h00 = 2 * t ** 3 - 3 * t ** 2 + 1; h10 = t ** 3 - 2 * t ** 2 + t
+            h01 = -2 * t ** 3 + 3 * t ** 2; h11 = t ** 3 - t ** 2
+            r, z = h00 * P0 + h10 * T0 + h01 * P1 + h11 * T1
+            for k in range(grooves):
+                zc = z_collar_bot + 2.2 + k * 1.8
+                u = (z - zc) / 0.6
+                if abs(u) < 1.0:
+                    r -= 0.4 * 0.5 * (1.0 + math.cos(math.pi * u))
+            prof.append((float(r), float(z)))
     prof += [(float(r), float(z)) for r, z in zip(rp.r, rp.z)]
     # rounded cap above the last (solstice) point
     cap_h = 0.55 * r_hi
@@ -867,13 +877,16 @@ def build_roller(d: Design, g: BodyGeometry, rp: RollerProfile, grooves: int):
         prof.append((r_hi * math.cos(a), z_hi + cap_h * math.sin(a)))
     prof.append((0.0, z_hi + cap_h))
     m = _revolve(prof, sections=160)
-    m.apply_translation([0, 0, -z_pin_bot])
-    # the pin carries a coarse rounded thread and screws into the hub; the
-    # collar seats on the hub top, so the thread only holds and never sets the height
-    thread = _helical_thread(g.pin_r - 0.1, g.thread_depth + 0.1, g.thread_pitch, g.pin_len - 0.2,
-                             fade=(1.5, 0.8), fade_to="core")
-    m = trimesh.boolean.union([m, thread], engine="manifold")
-    return m, {"pin_bottom_z_dial": z_pin_bot, "length": z_hi + cap_h - z_pin_bot,
+    m.apply_translation([0, 0, -z_collar_bot])
+    # the socket: the female of the hub pin's thread, cut up into the bell
+    # from its flat underside, with radial clearance all round and a mouth
+    # that opens to the crest; the bell seats on the hub shoulder, so the
+    # thread only holds and never sets the height
+    sock = _helical_thread(g.pin_r + g.thread_clearance, g.thread_depth, g.thread_pitch, g.socket_depth + 0.01,
+                           fade=(1.0, 0.0), fade_to="crest")
+    sock.apply_translation([0, 0, -0.005])
+    m = _largest_body(trimesh.boolean.difference([m, sock], engine="manifold"))
+    return m, {"seat_z_dial": z_collar_bot, "length": z_hi + cap_h - z_collar_bot,
                "thread": {"pitch": g.thread_pitch, "depth": g.thread_depth, "clearance": g.thread_clearance,
                           "turns": round((g.pin_len - 0.2) / g.thread_pitch, 1)}}
 
@@ -886,29 +899,32 @@ def build_dial(d: Design, g: BodyGeometry, engrave: bool = True):
     r_hub = hub_radius(g, d)
     z_top = -D0
     z_bot = z_top - g.hub_len
-    # hub: flared neck under the plate, straight waist, rounded foot
-    prof = [(0.0, z_bot)]
-    for a in np.linspace(-math.pi / 2, 0.0, 8):
-        prof.append(((r_hub - 5.0) + 5.0 * math.cos(a), (z_bot + 5.0) + 5.0 * math.sin(a)))
-    prof.append((r_hub, z_bot + 9.0))
+    # hub: a flat foot with a small chamfer (it prints on this face: full bed
+    # contact, no overhang), straight waist, flared neck under the plate
+    prof = [(0.0, z_bot), (r_hub - 2.0, z_bot), (r_hub, z_bot + 2.0), (r_hub, z_bot + 9.0)]
     for k in np.linspace(0.0, 1.0, 8)[1:]:
         prof.append((r_hub + 4.0 * k * k, (z_bot + 9.0) + (z_top - 3.5 - (z_bot + 9.0)) * k))
     f = 3.5   # rounded top edge
     for a in np.linspace(0.0, math.pi / 2, 9)[1:]:
         prof.append(((r_hub + 4.0 - f) + f * math.cos(a), (z_top - f) + f * math.sin(a)))
     # the hub's round ends horizontally at the bell's landing radius, so the
-    # roller's bell and the hub's shoulder form one ogee across the seam
-    prof += [(0.0, z_top)]
+    # roller's bell and the hub's shoulder form one ogee across the seam;
+    # from the shoulder the threaded pin rises, with a root fillet (no
+    # stress riser) and a chamfered tip, and the roller screws onto it
+    fl = g.pin_fillet
+    prof.append((g.pin_r + fl, z_top))
+    for a in np.linspace(math.pi / 2, 0.0, 7)[1:]:
+        prof.append((g.pin_r + fl - fl * math.cos(a), z_top + fl - fl * math.sin(a)))
+    prof += [(g.pin_r, z_top + g.pin_len - 0.8), (g.pin_r - 0.8, z_top + g.pin_len), (0.0, z_top + g.pin_len)]
     hub = _revolve(prof, sections=128)
-    body = trimesh.boolean.union([plate, hub], engine="manifold")
+    # the thread: one coarse rounded ridge fading into the core at the tip
+    # (and at the root, where the fillet takes over)
+    thread = _helical_thread(g.pin_r - 0.1, g.thread_depth + 0.1, g.thread_pitch, g.pin_len - 0.2,
+                             fade=(0.8, 1.5), fade_to="core")
+    thread.apply_translation([0, 0, z_top + 0.1])
+    body = trimesh.boolean.union([plate, hub, thread], engine="manifold")
 
     cutters = []
-    # roller socket from the top: the female of the roller's thread, with a
-    # radial clearance all round and a mouth that opens to the crest
-    sock = _helical_thread(g.pin_r + g.thread_clearance, g.thread_depth, g.thread_pitch, g.socket_depth + 0.01,
-                           fade=(0.0, 1.0), fade_to="crest")
-    sock.apply_translation([0, 0, z_top - g.socket_depth])
-    cutters.append(sock)
     # stand socket (D-shaped) from the bottom
     dsock = _cyl(g.pin_r + g.clearance, g.socket_depth + 0.01)
     dsock.apply_translation([0, 0, z_bot + g.socket_depth / 2 - 0.005])
@@ -1069,7 +1085,7 @@ def load_masses(d: Design, g: BodyGeometry, dial, rollers, dial_info):
     loads.append((float(dial.volume), centre + Rd @ c))
     best = None
     for name, m, inf in rollers:
-        z_off = dial_info["hub_top_z"] - g.pin_len
+        z_off = dial_info["hub_top_z"]           # the bell's underside seats on the hub top
         cm = m.center_mass + np.array([0.0, 0.0, z_off])
         if best is None or m.volume > best[0]:
             best = (float(m.volume), centre + Rd @ cm)
@@ -1219,7 +1235,12 @@ def build_stand(d: Design, g: BodyGeometry, loads=None):
     Pv = np.array([0.0, 0.0, z_meet + f + 1.0 + h_v])
     H = float(np.linalg.norm(top - Pv))
     P1 = Pv + np.array([0.0, 0.0, 0.42 * H])
-    P2 = top - a * (0.42 * H)
+    # the stem's final tangent follows the polar axis down to 45 degrees of
+    # lean and no further: steeper than that an FDM printer needs supports
+    # under the bend; at low latitudes only the short pin keeps the axis
+    phi_s = max(phi, math.radians(45.0))
+    a_s = np.array([0.0, math.cos(phi_s), math.sin(phi_s)])
+    P2 = top - a_s * (0.42 * H)
     ts = np.linspace(0.0, 1.0, 70)
     bend = np.array([(1 - t) ** 3 * Pv + 3 * (1 - t) ** 2 * t * P1 + 3 * (1 - t) * t * t * P2 + t ** 3 * top for t in ts])
     z0 = 0.5

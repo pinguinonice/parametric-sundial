@@ -49,7 +49,7 @@ def stuttgart():
 def _roller_in_dial_frame(d, g, k, sections=96):
     m, info = build_roller(d, g, d.rollers[k], grooves=k + 1)
     m = m.copy()
-    m.apply_translation([0, 0, info["pin_bottom_z_dial"]])
+    m.apply_translation([0, 0, info["seat_z_dial"]])
     return m
 
 
@@ -265,11 +265,11 @@ def test_stand_does_not_tip(lat, lon):
     assert stand.bounds[0][2] == pytest.approx(0.0, abs=1e-6)
 
 
-def test_roller_screws_into_the_hub(stuttgart):
-    """Male and female thread are the same helix offset by the clearance:
-    seated on the hub with the phase aligned, the roller and the dial must
-    not overlap, and the roller must be free to turn (no overlap either at
-    a quarter turn less deep)."""
+def test_roller_screws_onto_the_hub(stuttgart):
+    """Male (hub pin) and female (roller bell) thread are the same helix
+    offset by the clearance: seated on the hub with the phase aligned, the
+    roller and the dial must not overlap, and the thread must hold when the
+    roller is backed out by half a pitch."""
     d, g = stuttgart
     parts = build_all(d, g)
     dial = parts["dial"]
@@ -279,7 +279,7 @@ def test_roller_screws_into_the_hub(stuttgart):
     for phase in np.linspace(0, 2 * np.pi, 24, endpoint=False):
         r = roller.copy()
         r.apply_transform(trimesh.transformations.rotation_matrix(phase, [0, 0, 1]))
-        r.apply_translation([0, 0, parts["dial_info"]["hub_top_z"] - g.pin_len])
+        r.apply_translation([0, 0, parts["dial_info"]["hub_top_z"]])
         inter = trimesh.boolean.intersection([dial, r], engine="manifold")
         v = 0.0 if inter.is_empty else float(inter.volume)
         best = v if best is None else min(best, v)
@@ -287,7 +287,7 @@ def test_roller_screws_into_the_hub(stuttgart):
     # the thread holds: with the roller backed out by a quarter pitch and turned
     # by a quarter turn against the helix, the ridges overlap the hub material
     r = roller.copy()
-    r.apply_translation([0, 0, parts["dial_info"]["hub_top_z"] - g.pin_len + g.thread_pitch / 2])
+    r.apply_translation([0, 0, parts["dial_info"]["hub_top_z"] + g.thread_pitch / 2])
     inter = trimesh.boolean.intersection([dial, r], engine="manifold")
     assert (0.0 if inter.is_empty else float(inter.volume)) > 5.0
 
