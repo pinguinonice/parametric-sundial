@@ -142,9 +142,11 @@ is no seed, so the opening is never empty (`SUNDIAL_NO_WARMUP=1` disables the bu
   above; where the low morning/evening sun has to pass the opposite wing the plate twists into a
   thin blade in the scale plane; where neither works the plate is cut away (the crescent's inner
   edge). Ticks and numerals are engraved with manifold booleans. Rollers are surfaces of revolution
-  with an identification groove (I = one, II = two) and a threaded pin that screws into the hub
-  (one rounded helical ridge, 2.5 mm pitch, 0.3 mm radial clearance, so it prints and fits without
-  calibration; the collar seats on the hub and sets the height). The stand has a keyed pin so the
+  with an identification mark in the crown (one dimple for roller I, two for roller II) and a
+  threaded socket in the bell that screws onto the hub's pin (one rounded helical ridge, 2.5 mm
+  pitch, 0.3 mm radial clearance, so it prints and fits without calibration; the bell seats on the
+  hub and sets the height). Stem, hub and bell are drawn as one ogee line with matched tangents
+  at the two seams, and the dish leaves the hub as a 45° cone so the dial prints without supports. The stand has a keyed pin so the
   dial can only sit in the right orientation. Its base is the place's own noon analemma (the
   sun's hour angle at twelve o'clock against its distance from the zenith), fattened into a flat
   plate with the months engraved along the curve. The figure is the shadow trace of a vertical
@@ -167,9 +169,12 @@ cd app && SUNDIAL_NO_WARMUP=1 python -m pytest tests -q
 
 ## Printing
 
-* `dial.stl` scale side up, tree supports under the wings and hub; 0.15–0.2 mm layers.
-* `roller_1.stl`, `roller_2.stl` pin down, with supports under the bell.
-* `stand.stl` plate down; the stem's bend needs no supports above about 25° latitude, tree supports under it otherwise.
+None of the parts needs supports; 0.15–0.2 mm layers, PLA or PETG.
+
+* `dial.stl` scale side up, standing on its flat hub foot. The dish and wings climb out of the hub at
+  45° or steeper. It is tall and leans, so give it a 5 mm brim.
+* `roller_1.stl`, `roller_2.stl` bell down on the flat ring.
+* `stand.stl` plate down; the stem rises at 45° or steeper at every latitude.
 
 Level the plate, point its long axis to true north (south on the southern hemisphere), drop the dial on
 the keyed pin, screw in the roller for the current half year until its bell seats, and read at

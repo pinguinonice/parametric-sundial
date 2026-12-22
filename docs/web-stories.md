@@ -246,7 +246,7 @@ bed, so that I know the orientation before I open a slicer.
   plate down.
 * Each tile: size in mm (x × y × z on the bed), volume in cm³, estimated weight
   at PLA density 1.24 g/cm³ ("solid, before infill").
-* Support hints from the README: "tree supports under the wings and hub",
+* Support hints from the README: "no supports; the dial stands on its hub foot with a brim",
   "supports under the bell", "no supports above 25° latitude".
 * Each tile has its own "Download dial.stl" link. Tapping a tile enlarges it
   to the full stage with orbit.

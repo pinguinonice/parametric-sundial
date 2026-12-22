@@ -6,6 +6,7 @@ import math
 
 import numpy as np
 import trimesh
+from scipy.interpolate import PchipInterpolator
 from shapely.geometry import Polygon
 from matplotlib.textpath import TextPath
 from matplotlib.font_manager import FontProperties
@@ -21,31 +22,39 @@ class BodyGeometry:
     R: float
     rim: float = 2.5             # rim outside the reading circle
     plate_t: float = 4.0         # vertical plate thickness
-    p_exp: float = 2.0           # dish profile exponent (slope at rim)
+    p_exp: float = 1.06          # dish profile exponent: nearly a cone, so the underside keeps
+                                 # one printable slope from the hub to the rim
     q_hub: float = 0.12          # fraction of the half-span that stays a full dish
     q_depth: float = 0.62        # ... beyond which the wings stay at tip depth
     q_width: float = 0.95        # ... beyond which the wings stay at tip width
     d_tip: float = 0.08          # remaining dish depth at the wing tips
-    t_tip: float = 0.45          # plate thickness at the tips relative to plate_t
+    t_tip: float = 0.5           # plate thickness at the tips relative to plate_t
     w_tip: float = 9.0           # radial width of the wing tips
     tip_margin_deg: float = 5.0  # crescent extends beyond the last mark
-    rho_core: float = 4.0        # inner radius of the plate under the hub
-    pin_r: float = 5.5           # hub pin (the roller screws onto it) and stand pin radius
-    pin_len: float = 8.0
-    pin_fillet: float = 1.5      # root fillet of the hub pin: no stress riser where it leaves the shoulder
-    socket_depth: float = 8.8
-    socket_wall: float = 2.5     # bell wall around the socket's crest
+    rho_core: float = 9.0        # inner radius of the plate, inside the hub (its underside must not reach the axis)
+    pin_r: float = 5.4           # core radius of the hub's threaded pin and of the stand pin
+    pin_len: float = 9.5
+    socket_depth: float = 10.2
     clearance: float = 0.15
-    neck_h: float = 9.0          # with collar_h the height of the bell (= the dish depth under the roller)
-    collar_h: float = 3.0
-    hub_len: float = 22.0
+    bell_h: float = 19.0         # roller foot: from the seam on the hub up to the computed profile
+    root_r: float = 1.8          # elliptical fillet at the pin root: radial ...
+    root_h: float = 3.2          # ... and axial extent
+    hub_len: float = 24.0
+    plate_sink: float = 10.0     # the dish meets the hub this far below the seam
+    r_foot_hub: float = 12.2     # the joint's line: hub foot = stem top,
+    r_belly: float = 14.6        # the swelling's widest point,
+    r_seam: float = 13.6         # and the seam between hub and roller
+    belly_z: float = 9.0         # depth of the widest point below the seam
+    stem_slope: float = 0.22     # dr/ds shared by stem and hub where they meet
+    edge: float = 0.3            # chamfer against elephant foot on bed edges
+    hairline: float = 0.12       # ... and at the seam, where it must not show
     thread_pitch: float = 2.5    # roller screws into the hub: coarse rounded thread
     thread_depth: float = 1.0
     thread_clearance: float = 0.3
     engrave: float = 0.6
     tick_zone: float = 8.0
     text_h: float = 6.0
-    stem_r: float = 10.0
+    stem_r: float = 8.8
     fin_t: float = 6.0
     base_t: float = 4.0
 
@@ -58,8 +67,17 @@ class BodyGeometry:
                    w_tip=max(7.0, 9.0 * s),
                    tick_zone=max(6.0, 8.0 * s),
                    text_h=min(12.0, max(4.0, 6.0 * s)),
-                   stem_r=max(8.0, 10.0 * s),
-                   fin_t=max(5.0, 6.0 * s))
+                   stem_r=max(7.4, 8.8 * s),
+                   fin_t=max(5.0, 6.0 * s),
+                   bell_h=max(17.0, 19.0 * s),
+                   pin_len=min(9.5, max(7.6, 9.5 * s)),
+                   socket_depth=min(10.2, max(8.3, 10.2 * s)),
+                   hub_len=min(max(18.5, 24.0 * s), 30.0),
+                   plate_sink=min(max(6.0, 10.0 * s), 13.0),
+                   r_foot_hub=min(max(10.6, 12.2 * s), 15.8),
+                   r_belly=min(max(12.6, 14.6 * s), 19.0),
+                   r_seam=min(max(11.9, 13.6 * s), 17.8),
+                   belly_z=min(max(7.0, 9.0 * s), 11.0))
 
     @property
     def R_out(self):
@@ -238,10 +256,9 @@ def _helical_thread(r_core, depth, pitch, length, fade=(1.5, 0.8), fade_to="core
     c1 = len(verts); verts.append((0.0, 0.0, length))
     base = (n_z - 1) * sections
     for k in range(sections):
-        faces.append([c0, (k + 1) % sections, k])
-        faces.append([c1, base + k, base + (k + 1) % sections])
+        faces.append([c0, k, (k + 1) % sections])
+        faces.append([c1, base + (k + 1) % sections, base + k])
     m = trimesh.Trimesh(vertices=np.array(verts), faces=np.array(faces), process=True)
-    trimesh.repair.fix_normals(m)
     if m.volume < 0:
         m.invert()
     return m
@@ -286,7 +303,11 @@ class PlateSurface:
     """
 
     def __init__(self, d: Design, g: BodyGeometry, D0: float, delta_tol_deg: float = 2.5):
-        self.d, self.g, self.D0 = d, g, D0
+        self.d, self.g = d, g
+        self.z_seam = -D0
+        # the dish runs on past the seam and leaves the hub low on its bulb, like a
+        # petal: a cone of about 45 degrees from there to the rim, which prints bare
+        self.D0 = D0 + g.plate_sink
         self.psi_mid = d.psi_mid
         self.psi_half = d.psi_half + g.tip_margin_deg
         R_out = g.R_out
@@ -307,18 +328,21 @@ class PlateSurface:
     def rho_in_design(self, psi):
         """Styled inner edge of the crescent (before the ray constraints)."""
         g = self.g
-        rel = self._rel(psi)
+        # (EDGE_LEAD ahead, which the last smoothing in _build_field takes back,
+        # with a little more so the outer numerals keep their footing)
+        rel = np.maximum(self._rel(psi) - EDGE_LEAD_DEG / self.psi_half, 0.0)
         b = _smoothstep((rel - g.q_hub) / (g.q_width - g.q_hub)) ** 0.8
-        rho = g.rho_core + (g.R_out - g.w_tip - g.rho_core) * b
-        # leaf-shaped tips: over the last ~2.6 tip widths of arc the inner
-        # edge sweeps out to the rim along a superellipse, so the horn ends
-        # in a rounded point instead of a flat cut
+        return g.rho_core + (g.R_out - g.w_tip - g.rho_core) * b
+
+    def tip_share(self, psi):
+        """0 along the crescent, rising to 1 at its horns: leaf-shaped tips,
+        whose inner edge sweeps out to the rim over the last ~2.6 tip widths
+        of arc, tangent to the crescent's own edge."""
+        g = self.g
         q = (g.w_tip * 2.6) / (math.radians(self.psi_half) * g.R_out)
         q = min(max(q, 0.03), 0.3)
-        tip = np.clip((rel - (1.0 - q)) / q, 0.0, 1.0)
-        round_w = (np.clip(1.0 - tip ** 2.4, 0.0, 1.0)) ** 0.55
-        rounded = g.R_out - 2.0 - (g.w_tip - 2.0) * round_w
-        return np.where(rel > 1.0 - q, np.maximum(rho, rounded), rho)
+        t = np.clip((self._rel(psi) - (1.0 - q)) / q, 0.0, 1.0)
+        return 1.0 - (1.0 - t ** 2.2) ** 0.75
 
     def _S(self, u):
         return 1.0 - (1.0 - np.clip(u, 0.0, 1.0)) ** self.g.p_exp
@@ -440,8 +464,9 @@ class PlateSurface:
             k_cells = np.where(np.isfinite(need_own) & (radial > 1.0), -need_own / np.maximum(radial, 1.0), 0.0)
         k = np.clip(k_cells, 0.0, 2.5).max(axis=0)
         k = upper_envelope_1d(k, 0.03)
-        k = blur_1d(k, 6) + 0.01
-        z_blade = -k[None, :] * radial
+        # never flatter than BLADE_SLOPE: a level blade would be one layer laid on air
+        k = np.maximum(blur_1d(k, 6) + 0.01, BLADE_SLOPE)
+        z_blade = -k[None, :] * (R - RHO)
         ceil_f = np.where(np.isfinite(ceil_cross), ceil_cross, -np.inf)
         blade_ok = ~has_cross | (z_blade - t_b >= ceil_f + 0.3)
 
@@ -451,10 +476,15 @@ class PlateSurface:
             ratio = np.where(np.isfinite(need) & (dish < -0.5), need / dish, 1.0)
         m = np.clip(np.clip(ratio, 1.0, 1.15).max(axis=0), 1.0, 1.15)
         m = np.minimum(upper_envelope_1d(m, 0.004), 1.15)
-        m = np.minimum(blur_1d(m, 6) + 0.002, 1.15)
-        z_dish = np.maximum(m[None, :] * dish, -self.D0 - 2.0)
+        # smooth upper envelope: running maximum over +-6 degrees, then a mean
+        # over the same window, which never drops below m; no ripples reach the face
+        kk = int(round(6.0 / d_az))
+        mp = np.pad(m, 2 * kk, mode="edge")
+        hi = np.array([mp[i:i + 2 * kk + 1].max() for i in range(len(mp) - 2 * kk)])
+        m = np.convolve(hi, np.hanning(2 * kk + 3)[1:-1] / np.hanning(2 * kk + 3).sum(), mode="valid")
+        z_dish = np.maximum(m[None, :] * dish, -self.D0 - 6.0)
         dish_ok = (z_dish <= need + 1e-6) | ~np.isfinite(need)
-        dish_ok &= z_dish >= -self.D0 - 2.0
+        dish_ok &= z_dish >= -self.D0 - 6.0
 
         # per-cell bounds on the twist weight w (0 dish .. 1 blade)
         span = np.maximum(z_blade - z_dish, 1e-6)
@@ -513,7 +543,7 @@ class PlateSurface:
             out = np.where(dish_part | blade_part, out, v)          # unconstrained cells keep the blur
             return out
 
-        step_az = d_az / 8.0       # max change of w per column (full twist over 8 degrees)
+        step_az = d_az / TWIST_DEG   # max change of w per column
         step_r = d_rho / 6.0       # max change of w per row (full twist over 6 mm)
 
         def lower_envelope(v, sa, sr, n_iter=800):
@@ -572,7 +602,7 @@ class PlateSurface:
             blend = _smoothstep((RHO - (g.R_out - band_w - 4.0)) / 8.0)
             w = np.maximum(w, blend * closed + (1.0 - blend) * w)
             w = lower_envelope(w, step_az, step_r)
-        for _ in range(6):
+        for _ in range(16):
             w = blur(w)
         w = np.clip(w, 0.0, 1.0)
         z_top = (1.0 - w) * z_dish + w * z_blade
@@ -580,12 +610,13 @@ class PlateSurface:
         fits = (~has_cross | (z_top <= floor_cross - 0.9) | (z_top - thick >= ceil_f + 0.2)) \
             & (z_top <= floor_own - 0.2)
         valid = fits | band
-        # around the hub the dish settles onto the hub top and the underside
-        # swells into a soft boss, so plate and hub read as one form
+        # around the hub the plate settles into the full dish and thickens
+        # underneath; the soft fillet of _melt() then makes one form of the two
         r_h = self.r_hub
-        beta = _smoothstep((r_h + 14.0 - RHO) / 14.0)
-        z_top = (1.0 - beta) * z_top + beta * (-self.D0)
-        thick = thick + 5.0 * beta
+        beta = _smoothstep((r_h + 24.0 - RHO) / 24.0)
+        z_top = (1.0 - beta) * z_top + beta * z_dish
+        beta = _smoothstep((r_h + 20.0 - RHO) / 20.0)
+        thick = (1.0 - beta) * thick + beta * (g.plate_t + 1.5)
         # inner edge per column: contiguous from the rim, then styled edge
         rho_in = np.full(n_a, g.R_out)
         for j in range(n_a):
@@ -607,7 +638,16 @@ class PlateSurface:
             kk = int(span / d_az) | 1
             for _ in range(3):
                 rho_in = np.maximum(np.convolve(np.pad(rho_in, kk // 2, mode="edge"), np.ones(kk) / kk, mode="valid"), widened)
+        # last a running maximum and a mean over the same window: never below
+        # the cut, and without the corners a plain maximum leaves in the edge
+        kk = int(round(5.0 / d_az))
+        rp = np.pad(rho_in, 2 * kk, mode="edge")
+        hi = np.array([rp[i:i + 2 * kk + 1].max() for i in range(len(rp) - 2 * kk)])
+        hw = np.hanning(2 * kk + 3)[1:-1]
+        rho_in = np.convolve(hi, hw / hw.sum(), mode="valid")
+        rho_in = rho_in + np.clip(g.R_out - 2.0 - rho_in, 0.0, None) * self.tip_share(self.az_grid)
         self._rho_in = np.minimum(rho_in, g.R_out - 2.0)
+        self._rho_in_spline = PchipInterpolator(self.az_grid, self._rho_in)     # no kinks between the columns
         self._z_top = z_top
         self._thick = thick
         self._w = w
@@ -628,7 +668,7 @@ class PlateSurface:
     def rho_in(self, psi):
         psi = np.asarray(psi, dtype=float)
         az = self.psi_mid + ((psi - self.psi_mid + 180.0) % 360.0 - 180.0)
-        return np.interp(az, self.az_grid, self._rho_in)
+        return self._rho_in_spline(np.clip(az, self.az_grid[0], self.az_grid[-1]))
 
     def z_top(self, rho, psi):
         return self._interp(self._z_top, rho, psi)
@@ -729,10 +769,21 @@ class PlateSurface:
         rnd_out = np.array([c_out + (t[0] / 2.0) * (math.cos(th) * e_r(0) + math.sin(th) * n[0]) for th in theta[::-1]])
         return np.vstack([top, rnd_in, bot[::-1], rnd_out])
 
-    def mesh(self, n_psi=541, n_v=61):
-        psi = np.linspace(self.psi_mid - self.psi_half, self.psi_mid + self.psi_half, n_psi)
-        loops = [self.section(p, n_v=n_v) for p in psi]
+    def mesh(self, n_psi=541, n_v=61, n_round=21, psi=None):
+        if psi is None:
+            psi = np.linspace(self.psi_mid - self.psi_half, self.psi_mid + self.psi_half, n_psi)
+        loops = [self.section(p, n_v=n_v, n_round=n_round) for p in psi]
+        n_psi = len(loops)
         N = loops[0].shape[0]
+        # the horns end in a small dome instead of a cut
+        def dome(loop, prev):
+            c = loop.mean(axis=0)
+            out = c - prev.mean(axis=0); out /= np.linalg.norm(out)
+            reach = 1.3 * float(np.linalg.norm(loop - c, axis=1).min())
+            return [c + (loop - c) * math.cos(t) + out * reach * math.sin(t) for t in np.linspace(0.0, 1.45, 9)[1:]]
+        head, tail = dome(loops[0], loops[1])[::-1], dome(loops[-1], loops[-2])
+        loops = head + loops + tail
+        n_psi = len(loops)
         verts = np.vstack(loops)
         faces = []
         for i in range(n_psi - 1):
@@ -746,10 +797,9 @@ class PlateSurface:
             o = i * N
             for j in range(N):
                 k = (j + 1) % N
-                faces.append([c, o + k, o + j] if rev else [c, o + j, o + k])
+                faces.append([c, o + j, o + k] if rev else [c, o + k, o + j])
         m = trimesh.Trimesh(vertices=verts, faces=np.asarray(faces), process=True)
         m.merge_vertices()
-        trimesh.repair.fix_normals(m)
         if m.volume < 0:
             m.invert()
         return m
@@ -765,7 +815,7 @@ def sun_blocking_report(d: Design, g: BodyGeometry, surf: "PlateSurface", day_st
     R = d.R
     t0 = _solar.dt_to_unix(_solar.datetime(p.year, 1, 1, tzinfo=_solar.timezone.utc))
     r_hub = max(hub_radius(g, d), bell_radius(g, d))
-    z_hub_top = -surf.D0
+    z_hub_top = surf.z_seam
     z_hub_bot = z_hub_top - g.hub_len
     blocked = []
     days = np.arange(0, 365, day_step)
@@ -804,23 +854,18 @@ def roller_bottom(d: Design):
     return float(min(rp.z.min() for rp in d.rollers))
 
 
-def collar_radius(g: BodyGeometry, d: Design):
-    r_lo = float(min(rp.r.min() for rp in d.rollers))
-    return max(r_lo, g.pin_r) + 3.0
-
-
 def hub_radius(g: BodyGeometry, d: Design):
-    return max(collar_radius(g, d) + 4.0, 12.0)
+    """Widest radius of the hub's bulb."""
+    return g.r_belly
 
 
 def bell_radius(g: BodyGeometry, d: Design):
-    """Radius where the roller's bell lands on the hub: where the hub's
-    3.5 mm shoulder round begins."""
-    return hub_radius(g, d) + 4.0 - 3.5
+    """Radius of the seam between the hub's shoulder and the roller's bell."""
+    return g.r_seam
 
 
 def hub_top_z(g: BodyGeometry, d: Design):
-    return roller_bottom(d) - g.neck_h - g.collar_h
+    return roller_bottom(d) - g.bell_h
 
 
 def dish_depth(g: BodyGeometry, d: Design):
@@ -830,65 +875,230 @@ def dish_depth(g: BodyGeometry, d: Design):
 # --------------------------------------------------------------------------
 # parts
 
+def _bezier(P, n):
+    t = np.linspace(0.0, 1.0, n)[:, None]
+    P = np.asarray(P, dtype=float)
+    return (1 - t) ** 3 * P[0] + 3 * (1 - t) ** 2 * t * P[1] + 3 * (1 - t) * t * t * P[2] + t ** 3 * P[3]
+
+
+def _root_fillet(r0, a, b, n=14):
+    """Quarter-ellipse (r, z) from the flat seat at (r0 + a, 0) up to the
+    pin at (r0, b), tangent to both."""
+    th = np.linspace(0.0, math.pi / 2, n)
+    return np.stack([r0 + a * (1.0 - np.sin(th)), b * (1.0 - np.cos(th))], -1)
+
+
+# The joint is one line drawn through three parts.  The stem widens out of
+# its waist, the hub takes radius and slope over at its foot and carries the
+# swelling just past its widest point, and the roller's foot closes it into
+# the neck of the computed profile: one bud in three materials.  At the seam
+# both sides share radius and slope, so it shows as a hairline only, and
+# since the line is almost upright there each part has a full, square edge
+# to stand on and no overhang.
+
+def seam_slope(g: BodyGeometry):
+    """dr/dz of the line where it crosses the seam (a parabola from the belly)."""
+    return -2.0 * (g.r_belly - g.r_seam) / g.belly_z
+
+
+def hub_line(g: BodyGeometry):
+    """Outer line of the hub, (r, z) with z = 0 at the seam, foot first."""
+    f, b, zb, L = g.r_foot_hub, g.r_belly, g.belly_z, g.hub_len
+    h = 0.4 * (L - zb)
+    low = _bezier([(f, -L), (f + g.stem_slope * h, -L + h), (b, -zb - h), (b, -zb)], 40)
+    t = np.linspace(0.0, 1.0, 16)[1:]
+    high = np.stack([b - (b - g.r_seam) * t * t, -zb * (1.0 - t)], -1)
+    return np.vstack([low, high])
+
+
+def bell_line(g: BodyGeometry, r_lo, slope, L):
+    """Outer line of the roller's foot, (r, z) with z = 0 at the seam, up to
+    the start (r_lo, L) of the computed profile, whose slope it meets."""
+    # at least WALL around the socket, measured square to its surface: on
+    # small dials the line keeps its width longer to make room, in one sweep
+    zs = np.linspace(0.0, g.socket_depth + g.pin_r + g.thread_clearance, 300)
+    rs = socket_radius(g, zs)
+    for t in np.linspace(0.0, 1.0, 12):
+        h0, h1 = (0.36 + 0.34 * t) * L, (0.36 - 0.14 * t) * L
+        c = _bezier([(g.r_seam, 0.0), (g.r_seam + seam_slope(g) * h0, h0), (r_lo - slope * h1, L - h1), (r_lo, L)], 160)
+        dz = c[:, 1][:, None] - zs[None, :]
+        need = np.where(np.abs(dz) < WALL, rs[None, :] + np.sqrt(np.clip(WALL ** 2 - dz ** 2, 0.0, None)), 0.0).max(axis=1)
+        if (c[:, 0] >= need).all():
+            break
+    return c
+
+
+def socket_radius(g: BodyGeometry, z):
+    """Largest radius of the roller's socket at height z above the seam: the
+    threaded bore, then a 45 degree cone that needs no bridging."""
+    r_c = g.pin_r + g.thread_clearance + g.thread_depth
+    return np.where(z <= g.socket_depth - g.thread_depth, r_c,
+                    np.clip(r_c - (z - g.socket_depth + g.thread_depth), 0.0, None))
+
+
 def build_roller(d: Design, g: BodyGeometry, rp: RollerProfile, grooves: int):
-    """Roller in its own print frame: axis = z, the flat underside of the bell
-    at z = 0.  It prints bell down on that flat ring (no supports, a wide
-    footprint) and screws onto the hub's threaded pin with the female thread
-    cut up into the bell."""
+    """Roller in its own print frame: axis = z, the seat of the bell at z = 0.
+    `grooves` is its number, marked by as many small dimples in the crown."""
     z_lo = float(rp.z.min())
     r_lo = float(rp.r[0])
     r_hi = float(rp.r[-1])
     z_hi = float(rp.z.max())
-    cr = collar_radius(g, d)
-    z_collar_top = z_lo - g.neck_h
-    z_collar_bot = z_collar_top - g.collar_h
-    prof = [(0.0, z_collar_bot)]
-    # the foot: a bell that widens down onto the hub, meeting the hub top
-    # horizontally at the radius where the hub's own round begins, and
-    # leaving it tangent to the computed profile (cubic Hermite); the
-    # identification grooves are shallow rounded coves on the bell
-    r_b = bell_radius(g, d)
-    dz0 = float(rp.z[1] - rp.z[0]); dr0 = float(rp.r[1] - rp.r[0])
-    slope = dr0 / dz0 if abs(dz0) > 1e-9 else 0.0        # dr/dz of the profile at its start
-    L = z_lo - z_collar_bot
-    # two Hermite segments: a full foot that keeps a wall around the socket
-    # (horizontal at the seat, vertical where the socket ends), then the
-    # ogee that necks into the computed profile tangentially
-    r_w = g.pin_r + g.thread_clearance + g.thread_depth + g.socket_wall
-    z_s = min(g.socket_depth + 0.5, 0.8 * L)
-    segs = [(np.array([r_b, z_collar_bot]), np.array([-1.2 * (r_b - r_w), 0.0]), np.array([r_w, z_collar_bot + z_s]), np.array([0.0, 1.0 * z_s])),
-            (np.array([r_w, z_collar_bot + z_s]), np.array([0.0, L - z_s]), np.array([r_lo, z_lo]), np.array([slope * (L - z_s), L - z_s]))]
-    for P0, T0, P1, T1 in segs:
-        n_b = max(int(abs(P1[1] - P0[1]) / 0.1), 12)
-        for t in np.linspace(0.0, 1.0, n_b, endpoint=False):
-            h00 = 2 * t ** 3 - 3 * t ** 2 + 1; h10 = t ** 3 - 2 * t ** 2 + t
-            h01 = -2 * t ** 3 + 3 * t ** 2; h11 = t ** 3 - t ** 2
-            r, z = h00 * P0 + h10 * T0 + h01 * P1 + h11 * T1
-            for k in range(grooves):
-                zc = z_collar_bot + 2.2 + k * 1.8
-                u = (z - zc) / 0.6
-                if abs(u) < 1.0:
-                    r -= 0.4 * 0.5 * (1.0 + math.cos(math.pi * u))
-            prof.append((float(r), float(z)))
-    prof += [(float(r), float(z)) for r, z in zip(rp.r, rp.z)]
-    # rounded cap above the last (solstice) point
-    cap_h = 0.55 * r_hi
-    for a in np.linspace(0.0, math.pi / 2, 12)[1:]:
-        prof.append((r_hi * math.cos(a), z_hi + cap_h * math.sin(a)))
-    prof.append((0.0, z_hi + cap_h))
+    z_seat = hub_top_z(g, d)
+    L = z_lo - z_seat
+    # dr/dz where the profile starts and ends: foot and crown take it over
+    i = int(np.searchsorted(rp.z, z_lo + 0.4))
+    slope = min(max(float((rp.r[i] - rp.r[0]) / (rp.z[i] - rp.z[0])), -1.0), 1.0)
+    i = int(np.searchsorted(rp.z, z_hi - 0.4))
+    slope_hi = min(max(float((rp.r[-1] - rp.r[i]) / (rp.z[-1] - rp.z[i])), -1.0), 0.6)
+    bell = bell_line(g, r_lo, slope, L)
+    c = g.hairline
+    prof = [(0.0, 0.0), (g.r_seam - c, 0.0)] + [(float(r), float(z)) for r, z in bell if z > 1.2 * c]
+    prof += [(float(r), float(z - z_seat)) for r, z in zip(rp.r, rp.z)][1:]
+    # the crown closes the last (solstice) slope into a bud
+    cap_h = 1.05 * r_hi
+    z_c = z_hi - z_seat
+    crown = _bezier([(r_hi, 0.0), (r_hi + slope_hi * 0.3 * cap_h, 0.3 * cap_h), (0.6 * r_hi, cap_h), (0.0, cap_h)], 40)
+    prof += [(max(float(r), 0.0), z_c + float(z)) for r, z in crown[1:]]
     m = _revolve(prof, sections=160)
-    m.apply_translation([0, 0, -z_collar_bot])
-    # the socket: the female of the hub pin's thread, cut up into the bell
-    # from its flat underside, with radial clearance all round and a mouth
-    # that opens to the crest; the bell seats on the hub shoulder, so the
-    # thread only holds and never sets the height
-    sock = _helical_thread(g.pin_r + g.thread_clearance, g.thread_depth, g.thread_pitch, g.socket_depth + 0.01,
-                           fade=(1.0, 0.0), fade_to="crest")
-    sock.apply_translation([0, 0, -0.005])
-    m = _largest_body(trimesh.boolean.difference([m, sock], engine="manifold"))
-    return m, {"seat_z_dial": z_collar_bot, "length": z_hi + cap_h - z_collar_bot,
+    # the socket: the female of the hub's thread with a radial clearance all
+    # round, a mouth that follows the pin's root fillet and a conical roof
+    r_f, dc = g.pin_r + g.thread_clearance, g.thread_depth
+    bore = _helical_thread(r_f, dc, g.thread_pitch, g.socket_depth, fade=(0.0, 0.0), fade_to="crest")
+    zc = g.socket_depth - dc
+    r_tip = 0.8
+    roof = _revolve([(0.0, zc - 1.0), (r_f, zc - 1.0), (r_f + dc, zc), (r_tip, zc + r_f + dc - r_tip),
+                     (0.0, zc + r_f + dc - r_tip)], sections=96)
+    q = g.thread_clearance + 0.1
+    mouth = _root_fillet(g.pin_r, g.root_r, g.root_h) + [q, 0.0]
+    mouth = _revolve([(0.0, -1.0), (float(mouth[0, 0]) + 0.05, -1.0), (float(mouth[0, 0]) + 0.05, 0.0)]
+                     + [(float(r), float(z) + 0.3) for r, z in mouth] + [(0.0, g.root_h + 0.3)], sections=96)
+    cut = [bore, roof, mouth]
+    # the roller's number: dimples in the crown, away from the line of the foot
+    for k in range(grooves):
+        ball = trimesh.creation.icosphere(subdivisions=4, radius=1.5)
+        x = 2.0 * (2 * k - grooves + 1)
+        ball.apply_translation([x, 0.0, z_c + float(np.interp(-abs(x), -crown[:, 0], crown[:, 1])) + 0.7])
+        cut.append(ball)
+    bore = trimesh.boolean.union(cut, engine="manifold")
+    m = trimesh.boolean.difference([m, bore], engine="manifold")
+    return m, {"seat_z_dial": z_seat, "length": z_c + cap_h,
                "thread": {"pitch": g.thread_pitch, "depth": g.thread_depth, "clearance": g.thread_clearance,
-                          "turns": round((g.pin_len - 0.2) / g.thread_pitch, 1)}}
+                          "turns": round((g.pin_len - 0.8) / g.thread_pitch, 1)}}
+
+
+def _signed_distance(tree, nrm, pts):
+    """Signed distance (negative inside) from points to a densely sampled
+    oriented surface: along the nearest sample's normal when close."""
+    dist, i = tree.query(pts, workers=-1)
+    v = pts - tree.data[i]
+    dot = np.einsum("ij,ij->i", v, nrm[i])
+    lat = np.sqrt(np.clip(dist ** 2 - dot ** 2, 0.0, None))
+    return np.where(dot < 0, -1.0, 1.0) * np.hypot(dot, np.clip(lat - 0.6, 0.0, None))
+
+
+def _simplify(mesh, tol):
+    """Collapse the slivers that near-tangent unions leave behind."""
+    import manifold3d as _m
+    M = _m.Manifold(_m.Mesh(vert_properties=np.asarray(mesh.vertices, dtype=np.float32), tri_verts=np.asarray(mesh.faces, dtype=np.uint32)))
+    me = M.simplify(tol).to_mesh()
+    out = trimesh.Trimesh(vertices=np.asarray(me.vert_properties)[:, :3], faces=np.asarray(me.tri_verts), process=True)
+    return out if out.is_volume else mesh
+
+
+def _level_mesh(F, lo, step):
+    """Zero surface of a scalar grid F (negative inside), by marching
+    tetrahedra: always closed and manifold."""
+    nx, ny, nz = F.shape
+    idx = np.arange(F.size).reshape(F.shape)
+    ins = F < 0.0
+    b = [ins[i:nx - 1 + i, j:ny - 1 + j, k:nz - 1 + k] for i in (0, 1) for j in (0, 1) for k in (0, 1)]
+    n_in = sum(q.astype(np.int8) for q in b)
+    base = idx[:-1, :-1, :-1][(n_in > 0) & (n_in < 8)]
+    off = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]) @ np.array([ny * nz, nz, 1])
+    X, Y, Z = off[1], off[2], off[3]
+    tets = [base[:, None] + np.array([0, p, p + q, X + Y + Z]) for p, q in
+            ((X, Y), (X, Z), (Y, X), (Y, Z), (Z, X), (Z, Y))]
+    T = np.vstack(tets)
+    f = F.ravel()
+    T = np.take_along_axis(T, np.argsort(f[T] >= 0.0, axis=1, kind="stable"), axis=1)      # inside corners first
+    n = (f[T] < 0.0).sum(axis=1)
+    A, B, C = T[n == 1], T[n == 3], T[n == 2]
+    tri = [np.stack([A[:, [0, 1]], A[:, [0, 2]], A[:, [0, 3]]], 1), np.stack([B[:, [0, 3]], B[:, [1, 3]], B[:, [2, 3]]], 1),
+           np.stack([C[:, [0, 2]], C[:, [0, 3]], C[:, [1, 3]]], 1), np.stack([C[:, [0, 2]], C[:, [1, 3]], C[:, [1, 2]]], 1)]
+    ref = np.concatenate([A[:, 0], B[:, 0], C[:, 0], C[:, 0]])       # a corner known to be inside
+    E = np.vstack(tri).reshape(-1, 2)
+    E.sort(axis=1)
+    key, inv = np.unique(E[:, 0].astype(np.int64) * F.size + E[:, 1], return_inverse=True)
+    a, c = key // F.size, key % F.size
+    P = lambda q: lo + step * np.stack(np.unravel_index(q, F.shape), -1)
+    t = np.clip(f[a] / (f[a] - f[c]), 0.02, 0.98)[:, None]
+    V = P(a) * (1 - t) + P(c) * t
+    tr = inv.reshape(-1, 3)
+    nn = np.cross(V[tr[:, 1]] - V[tr[:, 0]], V[tr[:, 2]] - V[tr[:, 0]])
+    flip = np.einsum("ij,ij->i", nn, V[tr[:, 0]] - P(ref)) < 0
+    tr[flip] = tr[flip][:, ::-1]
+    return trimesh.Trimesh(vertices=V, faces=tr, process=False)
+
+
+def _melt(surf, line, z_seam, k_top, k_bot, step=0.45, sink=0.03):
+    """The soft fillet between the plate and the hub: a cubic smooth minimum
+    of their two distance fields, meshed as a body of its own.  Its surface
+    dips a hair under both of them where the blend ends, so the union of all
+    three runs smoothly from one into the other.  The blend is k_top wide on
+    the face and k_bot underneath, where it also carries the plate."""
+    from scipy.spatial import cKDTree
+    r_box = float(line[:, 0].max()) + max(k_top, k_bot) + 4.0
+    # the plate near the hub, sampled finely
+    psi = np.linspace(surf.psi_mid - surf.psi_half, surf.psi_mid + surf.psi_half, 901)
+    psi = psi[surf.rho_in(psi) < r_box + 8.0]
+    fine = surf.mesh(n_v=221, n_round=41, psi=psi)
+    v, n = np.asarray(fine.vertices), np.asarray(fine.vertex_normals)
+    near = np.hypot(v[:, 0], v[:, 1]) < r_box + 8.0
+    t_plate, n_plate = cKDTree(v[near]), n[near]
+    # the hub's outer line with its top and bottom, sampled in the (r, z) half plane
+    ring = np.vstack([[(0.0, line[0, 1])], line, [(0.0, line[-1, 1])]])
+    P, N = [], []
+    for a, b in zip(ring[:-1], ring[1:]):
+        m = max(int(np.hypot(*(b - a)) / 0.05), 1)
+        tt = (np.arange(m)[:, None] + 0.5) / m
+        tg = (b - a) / np.hypot(*(b - a))
+        P.append(a + tt * (b - a)); N.append(np.tile([tg[1], -tg[0]], (m, 1)))
+    P, N = np.vstack(P), np.vstack(N)
+    t_hub = cKDTree(P)
+
+    def field(q):
+        dh = _signed_distance(t_hub, N, np.stack([np.hypot(q[:, 0], q[:, 1]), q[:, 2]], -1))
+        f = np.full(len(q), 5.0)
+        f[dh < -3.0] = -1.0                  # deep inside the hub: solid, no need to look at the plate
+        act = (dh < max(k_top, k_bot) + 1.0) & (dh >= -3.0)
+        z = q[act][:, 2]
+        dp = _signed_distance(t_plate, n_plate, q[act]); dh = dh[act]
+        k = k_top + (k_bot - k_top) * _smoothstep((z_seam - surf.g.plate_sink - z) / 7.0)
+        # it dies away towards the foot and towards the seam, which stay round
+        amp = _smoothstep((z - line[0, 1] - 0.5) / 6.0) * _smoothstep((z_seam - 1.0 - z) / (0.35 * surf.g.plate_sink))
+        h = np.clip(k - np.abs(dh - dp), 0.0, None)
+        fa = np.minimum(dh, dp) + sink - amp * h ** 3 / (6.0 * k * k)
+        # only where both fields meet
+        f[act] = np.maximum(fa, np.abs(dh - dp) - k)
+        return np.maximum(f, np.maximum(q[:, 2] - z_seam, line[0, 1] - q[:, 2]) + 1.0)
+
+    lo = np.array([-r_box, -r_box, line[0, 1] - 1.3])
+    shape = np.ceil((np.array([r_box, r_box, line[-1, 1] + 1.5]) - lo) / step).astype(int) + 1
+    G = lo + step * np.stack(np.meshgrid(*[np.arange(q) for q in shape], indexing="ij"), -1).reshape(-1, 3)
+    m = _level_mesh(field(G).reshape(shape), lo, step)
+    # settle the vertices on the exact surface, so no grid texture remains
+    V = np.asarray(m.vertices).copy()
+    for _ in range(3):
+        f0 = field(V)
+        grad = np.stack([(field(V + e) - field(V - e)) / 0.04 for e in 0.02 * np.eye(3)], -1)
+        g2 = np.einsum("ij,ij->i", grad, grad)
+        ok = (g2 > 0.3) & (g2 < 3.0) & (V[:, 2] > line[0, 1] + 1.8) & (V[:, 2] < z_seam - 1.8)     # not the cut ends
+        mv = np.zeros_like(V)
+        mv[ok] = -(f0[ok] / g2[ok])[:, None] * grad[ok]
+        ln = np.linalg.norm(mv, axis=1, keepdims=True)
+        V += mv * np.minimum(1.0, 0.2 * step / np.maximum(ln, 1e-9))
+    m = trimesh.Trimesh(vertices=V, faces=m.faces, process=False)
+    return max(m.split(only_watertight=False), key=lambda q: abs(q.volume))
 
 
 def build_dial(d: Design, g: BodyGeometry, engrave: bool = True):
@@ -899,40 +1109,39 @@ def build_dial(d: Design, g: BodyGeometry, engrave: bool = True):
     r_hub = hub_radius(g, d)
     z_top = -D0
     z_bot = z_top - g.hub_len
-    # hub: a flat foot with a small chamfer (it prints on this face: full bed
-    # contact, no overhang), straight waist, flared neck under the plate
-    prof = [(0.0, z_bot), (r_hub - 2.0, z_bot), (r_hub, z_bot + 2.0), (r_hub, z_bot + 9.0)]
-    for k in np.linspace(0.0, 1.0, 8)[1:]:
-        prof.append((r_hub + 4.0 * k * k, (z_bot + 9.0) + (z_top - 3.5 - (z_bot + 9.0)) * k))
-    f = 3.5   # rounded top edge
-    for a in np.linspace(0.0, math.pi / 2, 9)[1:]:
-        prof.append(((r_hub + 4.0 - f) + f * math.cos(a), (z_top - f) + f * math.sin(a)))
-    # the hub's round ends horizontally at the bell's landing radius, so the
-    # roller's bell and the hub's shoulder form one ogee across the seam;
-    # from the shoulder the threaded pin rises, with a root fillet (no
-    # stress riser) and a chamfered tip, and the roller screws onto it
-    fl = g.pin_fillet
-    prof.append((g.pin_r + fl, z_top))
-    for a in np.linspace(math.pi / 2, 0.0, 7)[1:]:
-        prof.append((g.pin_r + fl - fl * math.cos(a), z_top + fl - fl * math.sin(a)))
-    prof += [(g.pin_r, z_top + g.pin_len - 0.8), (g.pin_r - 0.8, z_top + g.pin_len), (0.0, z_top + g.pin_len)]
-    hub = _revolve(prof, sections=128)
-    # the thread: one coarse rounded ridge fading into the core at the tip
-    # (and at the root, where the fillet takes over)
-    thread = _helical_thread(g.pin_r - 0.1, g.thread_depth + 0.1, g.thread_pitch, g.pin_len - 0.2,
-                             fade=(0.8, 1.5), fade_to="core")
-    thread.apply_translation([0, 0, z_top + 0.1])
-    body = trimesh.boolean.union([plate, hub, thread], engine="manifold")
+    # hub: the bulb of hub_line() on a flat, chamfered foot, and on top the
+    # pin rising out of a generous root fillet
+    line = hub_line(g) + [0.0, z_top]
+    c = g.edge
+    outer = [(g.r_foot_hub - c, z_bot)] + [tuple(q) for q in line if q[1] > z_bot + c]
+    outer = [(0.0, z_bot)] + outer
+    pin = _root_fillet(g.pin_r, g.root_r, g.root_h) + [0.0, z_top]
+    outer += [tuple(q) for q in pin]
+    outer += [(g.pin_r, z_top + g.pin_len - 1.2), (g.pin_r - 1.2, z_top + g.pin_len), (0.0, z_top + g.pin_len)]
+    hub = _revolve(outer, sections=160)
+    thread = _helical_thread(g.pin_r - 0.1, g.thread_depth + 0.1, g.thread_pitch, g.pin_len - 0.8,
+                             fade=(2.0, 1.5), fade_to="core")
+    thread.apply_translation([0, 0, z_top])
+    fillet = _melt(surf, line, z_top, 1.3 * g.plate_sink, 0.54 * g.hub_len)      # blend widths on the face and underneath
+    body = _simplify(trimesh.boolean.union([plate, hub, fillet, thread], engine="manifold"), 0.012)
 
     cutters = []
     # stand socket (D-shaped) from the bottom
     dsock = _cyl(g.pin_r + g.clearance, g.socket_depth + 0.01)
     dsock.apply_translation([0, 0, z_bot + g.socket_depth / 2 - 0.005])
     flat = pin_flat_offset(g)
-    cut = trimesh.creation.box((4 * g.pin_r, 4 * g.pin_r, g.socket_depth + 1))
-    cut.apply_translation([0, -(flat + g.clearance) - 2 * g.pin_r, z_bot + g.socket_depth / 2])
-    dsock = trimesh.boolean.difference([dsock, cut], engine="manifold")
-    cutters.append(dsock)
+    # a 45 degree roof instead of a flat ceiling, and a small lead-in at the mouth
+    r_s = g.pin_r + g.clearance
+    zr = z_bot + g.socket_depth
+    roof = _revolve([(0.0, zr - 0.5), (r_s, zr - 0.5), (r_s, zr), (0.8, zr + r_s - 0.8), (0.0, zr + r_s - 0.8)], sections=96)
+    dsock = trimesh.boolean.difference([trimesh.boolean.union([dsock, roof], engine="manifold"),
+                                        trimesh.creation.box((4 * g.pin_r, 4 * g.pin_r, 4 * g.socket_depth),
+                                                             trimesh.transformations.translation_matrix(
+                                                                 [0, -(flat + g.clearance) - 2 * g.pin_r, zr]))],
+                                       engine="manifold")
+    q = PIN_ROOT + 0.1
+    mouth = _revolve([(0.0, z_bot - 1.0), (r_s + q, z_bot - 1.0), (r_s + q, z_bot), (r_s, z_bot + q), (0.0, z_bot + q)], sections=96)
+    cutters += [dsock, mouth]
 
     if engrave:
         cutters += engraving_cutters(d, g, surf)
@@ -976,7 +1185,13 @@ def engraving_cutters(d: Design, g: BodyGeometry, surf: PlateSurface):
         cutters.append(box)
     # hour numerals, "up" pointing outward, centred under the tick zone
     rho_txt = R - g.tick_zone - 1.5 - g.text_h / 2.0
+
+    def fits(h, rho, size):    # a numeral that would run over the crescent's edge is left out, not cut in half
+        return float(surf.rho_in(d.psi_of_time(h))) < rho - size / 2.0 + 0.3
+
     for h in range(h0, h1 + 1):
+        if not fits(h, rho_txt, g.text_h):
+            continue
         cutters += arc_text_cutters(surf, d, str(h), g.text_h, rho_txt, float(d.psi_of_time(h)), depth)
     small = max(3.0, g.text_h * 0.55)
     summer = d.params.summer_label.strip()
@@ -987,6 +1202,8 @@ def engraving_cutters(d: Design, g: BodyGeometry, surf: PlateSurface):
         h_s = g.text_h * 0.72
         rho_s = rho_txt - g.text_h / 2.0 - 1.2 - h_s / 2.0
         for h in range(h0, h1 + 1):
+            if not fits(h, rho_s, h_s):
+                continue
             cutters += arc_text_cutters(surf, d, str(h + 1), h_s, rho_s, float(d.psi_of_time(h)), depth)
         std = (d.params.zone_label.split() or [""])[0]
         psi_lab = float(d.psi_of_time(12.5))
@@ -1001,17 +1218,20 @@ def engraving_cutters(d: Design, g: BodyGeometry, surf: PlateSurface):
     # zone label and coordinates below the 12 mark
     psi12 = float(d.psi_of_time(12))
     for ln in lines:
-        if rho_l - small / 2.0 > hub_radius(g, d) + 4.0:
+        if rho_l - small / 2.0 > hub_radius(g, d) + 6.0:
             cutters += arc_text_cutters(surf, d, ln, small, rho_l, psi12, depth)
         rho_l -= small + 2.0
     return cutters
 
 
-def _tube(path, radii, sections=48):
-    """Watertight tube along a 3D polyline with a radius per point, capped."""
+def _tube(path, radii, sections=48, dirs=None):
+    """Watertight tube along a 3D polyline with a radius per point, capped.
+    `dirs` are the ring normals where they differ from the path's tangents."""
     path = np.asarray(path, dtype=float)
     n = len(path)
     tang = np.gradient(path, axis=0)
+    if dirs is not None:
+        tang = np.array(dirs, dtype=float)
     tang /= np.linalg.norm(tang, axis=1, keepdims=True)
     # planar path (x = 0): a constant binormal keeps the frames stable
     B = np.array([1.0, 0.0, 0.0])
@@ -1028,17 +1248,21 @@ def _tube(path, radii, sections=48):
             faces += [[a, c, dd], [a, dd, b]]
     c0 = len(verts); verts.append(path[0]); c1 = len(verts); verts.append(path[-1])
     for k in range(sections):
-        faces.append([c0, (k + 1) % sections, k])
+        faces.append([c0, k, (k + 1) % sections])
         base = (n - 1) * sections
-        faces.append([c1, base + k, base + (k + 1) % sections])
+        faces.append([c1, base + (k + 1) % sections, base + k])
     m = trimesh.Trimesh(vertices=np.array(verts), faces=np.array(faces), process=True)
-    trimesh.repair.fix_normals(m)
     if m.volume < 0:
         m.invert()
     return m
 
 
 MONOTONE_TWIST = True
+WALL = 2.1                   # least wall around the roller's socket
+PIN_ROOT = 0.8               # fillet at the root of the stand pin
+BLADE_SLOPE = 0.55           # least radial slope of the wing blades
+EDGE_LEAD_DEG = 8.0                # the styled inner edge runs this far ahead of its curve (see rho_in_design)
+TWIST_DEG = 12.0             # a full twist from dish to blade takes at least this much arc
 RELAX_BAND_DEG = 2.0
 CLOSE_BAND_DEG = 3.0
 TIP_ANGLE_REQ_DEG = 22.0     # the whole assembly may be tilted this far before it tips
@@ -1085,7 +1309,7 @@ def load_masses(d: Design, g: BodyGeometry, dial, rollers, dial_info):
     loads.append((float(dial.volume), centre + Rd @ c))
     best = None
     for name, m, inf in rollers:
-        z_off = dial_info["hub_top_z"]           # the bell's underside seats on the hub top
+        z_off = dial_info["hub_top_z"]
         cm = m.center_mass + np.array([0.0, 0.0, z_off])
         if best is None or m.volume > best[0]:
             best = (float(m.volume), centre + Rd @ cm)
@@ -1224,36 +1448,39 @@ def build_stand(d: Design, g: BodyGeometry, loads=None):
     loads = list(loads or [])
     r0 = g.stem_r
     t_p = 5.0                              # plate thickness
-    f = 3.5                                # foot round
-    r_foot = 1.0 * r0
-    r_meet = r_foot + f                    # radius of the foot on the plate
+    f, f_h = 0.62 * r0, 1.35 * r0          # root sweep of the stem on the plate: radial, axial
+    r_meet = r0 + f                        # radius of the foot on the plate
     z_meet = t_p - 0.15
     tan_req = math.tan(math.radians(TIP_ANGLE_REQ_DEG))
     S = 96
 
-    # --- stem: straight up through the foot round and the vertical rise, then a cubic bend
-    Pv = np.array([0.0, 0.0, z_meet + f + 1.0 + h_v])
+    # --- stem: one sweep from the plate into the polar axis, no straight
+    # piece and no elbow.  Where the dial hangs low it leans from the start
+    up = np.array([0.0, 0.0, 1.0])
+    Pv = np.array([0.0, 0.0, z_meet])
     H = float(np.linalg.norm(top - Pv))
-    P1 = Pv + np.array([0.0, 0.0, 0.42 * H])
-    # the stem's final tangent follows the polar axis down to 45 degrees of
-    # lean and no further: steeper than that an FDM printer needs supports
-    # under the bend; at low latitudes only the short pin keeps the axis
-    phi_s = max(phi, math.radians(45.0))
-    a_s = np.array([0.0, math.cos(phi_s), math.sin(phi_s)])
-    P2 = top - a_s * (0.42 * H)
-    ts = np.linspace(0.0, 1.0, 70)
-    bend = np.array([(1 - t) ** 3 * Pv + 3 * (1 - t) ** 2 * t * P1 + 3 * (1 - t) * t * t * P2 + t ** 3 * top for t in ts])
-    z0 = 0.5
-    n_up = max(int((Pv[2] - z0) / 0.6), 8)
-    straight = np.array([[0.0, 0.0, z0 + (Pv[2] - z0) * t] for t in np.linspace(0.0, 1.0, n_up, endpoint=False)])
-    path = np.vstack([straight, bend])
+    lam = 0.35 + 0.65 * float(_smoothstep(h_v / (0.5 * H)))
+    lean = (1.0 - lam) * (top - Pv) / H + lam * up
+    lean /= np.linalg.norm(lean)
+    ctrl = [(1, Pv), (4, Pv + (0.3 + 0.2 * lam) * H * lean), (6, top - a * (0.5 * H)), (4, top - a * (0.24 * H)), (1, top)]
+    ts = np.linspace(0.0, 1.0, 160) ** 1.3                              # denser in the root sweep
+    bend = sum(c * ((1 - ts) ** (4 - i) * ts ** i)[:, None] * p for i, (c, p) in enumerate(ctrl))
+    path = np.vstack([[[0.0, 0.0, 0.5]], bend])
     seg = np.linalg.norm(np.diff(path, axis=0), axis=1)
-    tt = np.concatenate([[0.0], np.cumsum(seg)]); tt /= tt[-1]
-    radii = r0 * (1.0 - 0.16 * tt + 0.31 * tt * tt)     # r at the foot, a slight waist, 1.15 r at the top
-    s_up = path[:, 2] - z_meet
-    u = np.clip(f - s_up, 0.0, f)
-    flare = np.where(s_up < 0.0, f, f - np.sqrt(np.clip(f * f - u * u, 0.0, None)))
-    stem = _tube(path, radii + flare, sections=S)
+    arc = np.concatenate([[0.0], np.cumsum(seg)]); tt = arc / arc[-1]
+    # out of a wide root into a waist, then a flare that hands radius and
+    # slope over to the hub (see hub_line)
+    m0, m1 = -0.3 * r0, min(g.stem_slope * float(seg.sum()), 1.1 * r0)
+    radii = ((2 * tt ** 3 - 3 * tt ** 2 + 1) * r0 + (tt ** 3 - 2 * tt ** 2 + tt) * m0
+             + (3 * tt ** 2 - 2 * tt ** 3) * g.r_foot_hub + (tt ** 3 - tt ** 2) * m1)
+    u = np.clip(1.0 - (arc - (z_meet - 0.5)) / f_h, 0.0, 1.0)
+    flare = f * (1.0 - np.sqrt(1.0 - u * u))
+    # the rings lie flat in the root sweep and turn square to the axis higher up
+    tng = np.gradient(path, axis=0); tng /= np.linalg.norm(tng, axis=1, keepdims=True)
+    tng[-1] = a
+    wt = _smoothstep((tt - 0.12) / 0.68)[:, None]
+    dirs = (1.0 - wt) * up + wt * tng
+    stem = _tube(path, radii + flare, sections=S, dirs=dirs)
     stem_vol, stem_com = float(stem.volume), np.asarray(stem.center_mass)
 
     # --- the analemma and its two loops
@@ -1313,13 +1540,12 @@ def build_stand(d: Design, g: BodyGeometry, loads=None):
                 faces += [[o0 + k, o1 + k, o1 + k1], [o0 + k, o1 + k1, o0 + k1]]
         _, tri = trimesh.creation.triangulate_polygon(_Poly(rings[0]), engine="earcut")
         for t in tri:
-            faces.append([t[0], t[2], t[1]])
+            faces.append([t[0], t[1], t[2]])
         _, tri2 = trimesh.creation.triangulate_polygon(_Poly(rings[-1]), engine="earcut")
         top_o = (n_r - 1) * N
         for t in tri2:
-            faces.append([top_o + t[0], top_o + t[1], top_o + t[2]])
+            faces.append([top_o + t[0], top_o + t[2], top_o + t[1]])
         m = trimesh.Trimesh(vertices=verts, faces=np.asarray(faces), process=True)
-        trimesh.repair.fix_normals(m)
         if m.volume < 0:
             m.invert()
         return m, base, curve, pts
@@ -1344,10 +1570,12 @@ def build_stand(d: Design, g: BodyGeometry, loads=None):
               "plate_bounds": [float(v) for v in outline.bounds], "plate_thickness": t_p,
               "required_tip_angle_deg": TIP_ANGLE_REQ_DEG}
 
-    rot = trimesh.geometry.align_vectors([0, 0, 1.0], a)
-    pin = _cyl(g.pin_r, g.pin_len)
+    rot = _frame_matrix(np.array([-1.0, 0.0, 0.0]), up_side, a, np.zeros(3))     # keeps the key flat square to up_side
+    pl = [(0.0, -0.5), (g.pin_r + PIN_ROOT, -0.5)] + [tuple(q) for q in _root_fillet(g.pin_r, PIN_ROOT, PIN_ROOT)]
+    pl += [(g.pin_r, g.pin_len - 0.8), (g.pin_r - 0.8, g.pin_len), (0.0, g.pin_len)]
+    pin = _revolve(pl, sections=96)
     pin.apply_transform(rot)
-    pin.apply_translation(top + (g.pin_len / 2.0 - 0.01) * a)
+    pin.apply_translation(top)
     flat = pin_flat_offset(g)
     cutbox = trimesh.creation.box((4 * g.pin_r, 4 * g.pin_r, g.pin_len + 2))
     cutbox.apply_transform(rot)
