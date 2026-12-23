@@ -13,10 +13,13 @@ Built with `app/sundialweb/meshing.py` at commit 4eb6ea7 (the tournament winner)
 * Roller I socket wall, measured in horizontal slices: 4.5–5.7 mm at Ø 150, 2.25–3.4 mm at Ø 80 (limit 2.0).
 * Stability: the assembled dial tips at 46–69° (required 22°); the worst case is Punta Arenas at 29°,
   still above the requirement.
-* Islands: a voxel check (slicer-like: a layer piece with nothing under it, 0.4–0.5 mm pitch) finds no
-  floating piece of 0.5 mm² or more on the dials and stands checked (Reykjavik, Berlin, Tokyo, Cairo,
-  Rio and the small Sydney dial). Slice-based checks flag slivers at the flat rim top; rays through
-  those spots hit 5 mm of solid, so they are slicing artefacts, not islands.
+* Islands: a voxel check (slicer-like: a layer piece with nothing under it, 0.5–0.8 mm pitch) on the
+  dials and stems of Reykjavik, Berlin, Tokyo, Cairo, Rio, Sydney and the three Ø 80 builds finds two
+  floating pieces: the Ø 80 Sydney stand starts a 5 × 3 mm patch of the leaning stem's underside 6.5 mm
+  above the plate (the root sweep does not reach it at that scale), and the Ø 80 Singapore dial's
+  horn tip begins as a 1.5 mm dot in the air (the Rio dial has a 1 mm² one, found by the tournament
+  judge). Slice-based checks also flag slivers at the flat rim top; rays through those spots hit 5 mm
+  of solid, so they are slicing artefacts.
 
 ## What the sweep found that is not perfect
 
@@ -32,6 +35,8 @@ Built with `app/sundialweb/meshing.py` at commit 4eb6ea7 (the tournament winner)
 * **Low latitudes need a tall stem**: 78 mm at Mexico City, 97 mm at the equator, against 42–49 mm in
   Europe. It prints without supports (overhang 0.6–1.3 %) but is the visually heaviest part there.
 * **Numerals on the Ø 80 dial** sit close together (about a stroke apart) but do not touch.
+* **Ø 80 stand at mid latitude**: the leaning stem's underside starts in the air for a few layers
+  (above); a slicer bridges it, but it is on the refinement round's list together with the horn-tip dots.
 
 ## Per-place numbers
 
