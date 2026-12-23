@@ -322,6 +322,45 @@ def test_roller_screws_onto_the_hub(stuttgart):
     assert (0.0 if inter.is_empty else float(inter.volume)) > 5.0
 
 
+@pytest.mark.parametrize("lat,lon,radius", [(48.7758, 9.1829, 75.0), (-22.9, -43.2, 75.0), (48.7758, 9.1829, 40.0)])
+def test_dial_and_roller_print_without_supports(lat, lon, radius):
+    """The dial's underside leaves the hub without a shelf above the bed, no
+    layer starts in the air there, and the wall around the rollers' sockets
+    keeps 2 mm in every horizontal slice, on small dials too."""
+    from shapely.geometry import Point, Polygon
+    from shapely.ops import unary_union
+    from sundialweb.meshing import build_dial, build_roller
+
+    def layer(mesh, z):
+        sec = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
+        flat = np.array([[1.0, 0, 0, 0], [0, 1.0, 0, 0], [0, 0, 1.0, -z], [0, 0, 0, 1.0]])
+        return unary_union([p.buffer(0) for p in sec.to_2D(to_2D=flat)[0].polygons_full])
+
+    d = build_design(DesignParams(lat=lat, lon=lon, utc_offset_h=0.0, scale_radius=radius))
+    g = BodyGeometry.for_radius(d.R)
+    dial, _ = build_dial(d, g, engrave=False)
+    dial.apply_translation([0, 0, -dial.bounds[0][2]])
+    down, z = -dial.face_normals[:, 2], dial.triangles_center[:, 2]
+    steep = lambda deg, z_max: float(dial.area_faces[(down > math.sin(math.radians(deg))) & (z > 0.4) & (z < z_max)].sum())
+    assert steep(60.0, 12.0) < 10.0
+    assert steep(60.0, 1e9) < 0.02 * dial.area
+    bore = Point(0.0, 0.0).buffer(g.pin_r + 1.0)         # the socket's key and roof bridge a few millimetres
+    below = None
+    for h in np.arange(0.1, 12.0, 0.2):
+        now = layer(dial, h + 1e-4)
+        if below is not None:
+            new = now.difference(below.buffer(0.4)).difference(bore)
+            assert new.area < 0.05, (h, new.area)
+        below = now
+    for k, rp in enumerate(d.rollers):
+        roller, _ = build_roller(d, g, rp, grooves=k + 1)
+        for h in np.arange(0.5, g.socket_depth + 6.0, 0.4):
+            for p in getattr(layer(roller, h + 1e-4), "geoms", None) or [layer(roller, h + 1e-4)]:
+                for hole in p.interiors:
+                    if Polygon(hole).area > 20.0:
+                        assert p.exterior.distance(hole) >= 2.0, (rp.name, h)
+
+
 def test_cache_pruning(tmp_path, monkeypatch):
     import json
     import sundialweb.api as api

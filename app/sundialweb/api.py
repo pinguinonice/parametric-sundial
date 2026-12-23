@@ -42,7 +42,7 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 # the opening dial built at image build time (see Dockerfile), copied into an empty cache at startup
 SEED_DIR = Path(os.environ.get("SUNDIAL_SEED", "/srv/seed"))
 
-CACHE_VERSION = "15"  # bump when the geometry changes so cached results are rebuilt
+CACHE_VERSION = "16"  # bump when the geometry changes so cached results are rebuilt
 
 
 class SecurityHeaders:
@@ -644,10 +644,10 @@ def _readme(info):
 Parts
   dial.stl      crescent dial with hub and the threaded pin on top. Print scale side up,
                 standing on the flat hub foot, no supports: the dish and wings climb out
-                of the hub at 45 degrees or steeper. It is tall and leans, so give it a
-                5 mm brim for adhesion.
-  roller_1.stl  gnomon for 21 December to 21 June (one dimple in the crown). Prints bell
-                down on its flat ring, no supports.
+                of the hub at 45 degrees or steeper. It is tall and its weight
+                leans out over the foot, so it needs a brim of 5 to 8 mm.
+  roller_1.stl  gnomon for 21 December to 21 June (one dimple in the rim under the
+                bell). Prints bell down on its flat ring, no supports.
   roller_2.stl  gnomon for 21 June to 21 December (two dimples). Same.
   stand.stl     base plate in the shape of your noon analemma (the figure the sun traces
                 at twelve o'clock over a year, engraved with its months), with the stem
