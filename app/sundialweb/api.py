@@ -369,6 +369,8 @@ def _hm(hours: float) -> str:
 
 def _warnings(lat, scale_radius, d):
     warnings = []
+    if abs(lat) < 8:
+        warnings.append("Within 8 degrees of the equator the stand keeps the dial's axis at 8 degrees (a flatter stem could not hold it), so readings drift by up to about 12 minutes around the solstices.")
     if abs(lat) < 27:
         warnings.append("Below about 27 degrees latitude the winter sun no longer stays on the open side of the crescent, so winter readings get shadowed by the dial body. The design is meant for 27 to 66 degrees.")
     elif abs(lat) < 35:
